@@ -4,7 +4,7 @@ import { useId, useRef, useState, useSyncExternalStore, type FormEvent, type Rea
 import Link from "next/link";
 import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
-import { bytesToBase64, publishViaRelay, verifyPassword, type RelayFile } from "@/lib/publish-api";
+import { publishViaRelay, uploadFileToRelay, verifyPassword, type RelayUploadedFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
@@ -298,14 +298,12 @@ export function PublishApp() {
     const controller = new AbortController();
     stopper.current = controller;
     saveSettings({ tags });
+    const uploadId = uid();
     const totalSteps = mode === "recipe" ? steps.filter((s) => s.text.trim()).length : items.length;
     setPhase({ status: "running", done: 0, total: totalSteps, label: "准备中…" });
-    // base64 约为原始字节的 4/3，这里换算回原始大小给人看
-    const uploadLabel = (fs: RelayFile[]) =>
-      `正在上传（${fs.length} 个文件，共 ${mbOf(Math.round((fs.reduce((n, f) => n + f.data.length, 0) * 3) / 4))}）…`;
 
     try {
-      const files: RelayFile[] = [];
+      const files: RelayUploadedFile[] = [];
       const skipped: string[] = [];
 
       if (mode === "album") {
@@ -320,17 +318,17 @@ export function PublishApp() {
               // 原图直接上传：不缩放、不重编码
               const image = keepOriginal(item.file);
               const file = `${number}${image.ext}`;
-              files.push({ name: file, data: bytesToBase64(new Uint8Array(await image.blob.arrayBuffer())) });
+              files.push(await uploadFileToRelay(settings.password, uploadId, item.file, file, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })));
               media.push({ file, caption: item.caption.trim() || null });
             } else {
               if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
               const file = `${number}${extOf(item.file.name)}`;
-              files.push({ name: file, data: bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) });
+              files.push(await uploadFileToRelay(settings.password, uploadId, item.file, file, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })));
               let poster: string | null = null;
               try {
                 const frame = await grabPoster(item.file);
                 poster = `${number}-poster.jpg`;
-                files.push({ name: poster, data: bytesToBase64(new Uint8Array(await frame.blob.arrayBuffer())) });
+                files.push(await uploadFileToRelay(settings.password, uploadId, frame.blob, poster, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })));
               } catch {
                 // 抽不出封面帧也能发布，页面上显示占位
               }
@@ -347,7 +345,7 @@ export function PublishApp() {
         if (controller.signal.aborted) throw new Error("已取消");
         if (media.length === 0) throw new Error("没有能发布的照片或视频，看看下面每项旁边的原因");
 
-        setPhase({ status: "running", done: items.length, total: items.length, label: uploadLabel(files) });
+        setPhase({ status: "running", done: items.length, total: items.length, label: "正在提交到 GitHub…" });
         const indexMd = buildPost({
           title: name,
           date,
@@ -376,11 +374,11 @@ export function PublishApp() {
           if (s.photo) {
             const image = keepOriginal(s.photo);
             photo = `${String(i + 1).padStart(2, "0")}${image.ext}`;
-            files.push({ name: photo, data: bytesToBase64(new Uint8Array(await image.blob.arrayBuffer())) });
+            files.push(await uploadFileToRelay(settings.password, uploadId, s.photo, photo, controller.signal, (label) => setPhase({ status: "running", done: i, total: ordered.length, label })));
           }
           stepMeta.push({ text: s.text.trim(), photo });
         }
-        setPhase({ status: "running", done: ordered.length, total: ordered.length, label: uploadLabel(files) });
+        setPhase({ status: "running", done: ordered.length, total: ordered.length, label: "正在提交到 GitHub…" });
         const indexMd = buildPost({
           title: name,
           date,
