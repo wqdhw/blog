@@ -1,10 +1,12 @@
 /**
- * 内容读取层：扫描 content/ 目录，解析 Markdown 头部信息，生成网页用图。
- * 构建时每篇文章、每个页面都从这里取数据；有问题时汇总成一条中文提示并停止构建。
+ * 内容读取层：扫描 content/ 目录 + 对象存储里发布的文章，解析后生成网页数据。
+ * 构建时和运行时都从这里取数据；有问题时汇总成一条中文提示并停止构建。
+ * 发布的内容走对象存储（不走 GitHub），本地 content/ 里的文章照常工作。
  */
 import fs from "node:fs/promises";
 import path from "node:path";
 import { cache } from "react";
+import { list } from "@vercel/blob";
 import YAML from "yaml";
 import { siteConfig } from "@/site.config";
 import {
@@ -41,9 +43,10 @@ const SKIP_FILES = new Set(["index.md", "index.markdown", "meta.txt", "captions.
 const FRONTMATTER = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)([\s\S]*)$/;
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
-// 构建缓存挂在 globalThis 上（只能用 var），不同页面的模块实例共用同一份内容
+// 构建缓存挂在 globalThis 上（只能用 var），不同页面的模块实例共用同一份内容。
+// 线上运行时内容按「版本号」缓存：发布接口每写一次内容就更新版本戳，版本变了才重新加载。
 declare global {
-  var __blogContent: Promise<BlogContent> | undefined;
+  var __blogContent: { version: string; data: Promise<BlogContent> } | undefined;
 }
 
 /** 内容有错：把所有问题一次列出来，方便一次改完。 */
@@ -491,6 +494,145 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
   };
 }
 
+// ---------- 对象存储里发布的文章（发布页写入，不走 GitHub） ----------
+
+type RemoteMediaJson = {
+  kind?: string;
+  caption?: string | null;
+  src?: string | null;
+  videoSrc?: string | null;
+  thumb?: string | null;
+  small?: string | null;
+  blur?: string | null;
+  original?: string | null;
+  width?: number | null;
+  height?: number | null;
+};
+
+type RemotePostJson = {
+  slug?: string;
+  title?: string;
+  date?: string;
+  tags?: string[];
+  summary?: string | null;
+  kind?: string;
+  location?: { text?: string; detail?: boolean; overview?: boolean } | null;
+  media?: RemoteMediaJson[];
+  steps?: { text?: string; photo?: { src?: string; thumb?: string; small?: string; blur?: string | null; width?: number | null; height?: number | null } | null }[];
+};
+
+/** 站点域名的媒体代理地址：访客加载图片走自己的域名（国内稳），边缘缓存。 */
+function mediaProxyUrl(blobUrl: string): string {
+  return `/api/media?u=${encodeURIComponent(blobUrl)}`;
+}
+
+function remoteMediaItem(json: RemoteMediaJson, alt: string): MediaItem {
+  const kind = json.kind === "video" ? "video" : "image";
+  const src = json.src ?? "";
+  const proxy = (u: string | null | undefined) => (u ? mediaProxyUrl(u) : "");
+  if (kind === "video") {
+    return {
+      kind: "video",
+      src: proxy(src),
+      srcset: null,
+      videoUrl: proxy(json.videoSrc ?? src),
+      thumbUrl: proxy(json.thumb ?? src),
+      thumbSrcset: null,
+      smallUrl: proxy(json.small ?? src),
+      originalUrl: proxy(json.videoSrc ?? src),
+      width: json.width ?? null,
+      height: json.height ?? null,
+      blurDataUrl: json.blur ?? null,
+      alt,
+      caption: json.caption ?? null,
+    };
+  }
+  return {
+    kind: "image",
+    src: proxy(src),
+    srcset: null,
+    videoUrl: null,
+    thumbUrl: proxy(json.thumb ?? src),
+    thumbSrcset: null,
+    smallUrl: proxy(json.small ?? src),
+    originalUrl: proxy(json.original ?? src),
+    width: json.width ?? null,
+    height: json.height ?? null,
+    blurDataUrl: json.blur ?? null,
+    alt,
+    caption: json.caption ?? null,
+  };
+}
+
+function remotePostFromJson(json: RemotePostJson): Post | null {
+  const title = typeof json.title === "string" && json.title.trim() ? json.title : null;
+  const slug = typeof json.slug === "string" && json.slug.trim() ? json.slug : null;
+  if (!title || !slug) return null;
+  const publishedAt = typeof json.date === "string" && !Number.isNaN(new Date(json.date).getTime()) ? new Date(json.date) : new Date();
+  const tags = (Array.isArray(json.tags) ? json.tags : []).filter((t) => typeof t === "string" && t.trim()).map((t) => ({ name: t, slug: slugify(t) }));
+  const media = (Array.isArray(json.media) ? json.media : []).map((m, i) => remoteMediaItem(m, `${title} 第 ${i + 1} 张`));
+  const steps = (Array.isArray(json.steps) ? json.steps : []).map((s, i) => ({
+    text: typeof s.text === "string" ? s.text : `第 ${i + 1} 步`,
+    photo: s.photo ? remoteMediaItem({ kind: "image", ...s.photo }, `第 ${i + 1} 步`) : null,
+  }));
+  const location =
+    json.location && typeof json.location.text === "string"
+      ? { text: json.location.text, detail: json.location.detail !== false, overview: json.location.overview === true }
+      : null;
+  return {
+    slug,
+    title,
+    summary: typeof json.summary === "string" ? json.summary : null,
+    body: "",
+    kind: json.kind === "recipe" ? "recipe" : "album",
+    publishedAt,
+    tags,
+    featured: false,
+    draft: false,
+    location: location?.text ?? null,
+    locationDetail: location?.detail ?? false,
+    locationOverview: location?.overview ?? false,
+    steps,
+    cover: media.find((m) => m.kind === "image") ?? null,
+    media,
+    photoCount: media.filter((m) => m.kind === "image").length,
+    videoCount: media.filter((m) => m.kind === "video").length,
+    mediaBase: "",
+  };
+}
+
+/** 读取对象存储里的版本戳；读不到就返回 null（当作没有远程内容）。 */
+async function getRemoteContentVersion(): Promise<string | null> {
+  try {
+    const { blobs } = await list({ prefix: "posts/version", limit: 1 });
+    if (blobs.length === 0) return null;
+    const res = await fetch(blobs[0].url, { cache: "no-store" });
+    if (!res.ok) return null;
+    return (await res.text()).trim();
+  } catch {
+    return null;
+  }
+}
+
+async function getRemotePosts(): Promise<Post[]> {
+  const token = process.env.BLOB_READ_WRITE_TOKEN || undefined;
+  const { blobs } = await list({ prefix: "posts/", limit: 1000, token });
+  const posts: Post[] = [];
+  for (const b of blobs) {
+    if (!b.pathname.endsWith(".json")) continue;
+    try {
+      const res = await fetch(b.url, { cache: "no-store" });
+      if (!res.ok) continue;
+      const json = (await res.json()) as RemotePostJson;
+      const post = remotePostFromJson(json);
+      if (post && !post.draft) posts.push(post);
+    } catch {
+      // 单篇解析失败不影响其它内容
+    }
+  }
+  return posts.sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime() || a.slug.localeCompare(b.slug));
+}
+
 // ---------- 汇总 ----------
 
 async function loadContent(): Promise<BlogContent> {
@@ -526,6 +668,21 @@ async function loadContent(): Promise<BlogContent> {
     if (post) posts.push(post);
   }
 
+  // 对象存储里发布的文章（发布页写入；构建/运行时都可读到）
+  const remoteVersion = await getRemoteContentVersion();
+  if (remoteVersion) {
+    try {
+      const remote = await getRemotePosts();
+      for (const post of remote) {
+        if (seen.has(post.slug)) continue;
+        seen.set(post.slug, "对象存储");
+        posts.push(post);
+      }
+    } catch {
+      // 对象存储暂时读不到：跳过远程内容，不影响本地文章
+    }
+  }
+
   if (ctx.problems.list.length > 0) throw new ContentError(ctx.problems.list);
 
   const includeDrafts = process.env.NODE_ENV !== "production";
@@ -557,13 +714,17 @@ async function loadContent(): Promise<BlogContent> {
 }
 
 /**
- * 读取全部内容。构建时只读一次；开发模式每次请求都重新扫描，
- * 所以改完文件刷新页面就能看到。
+ * 读取全部内容。构建时只读一次；线上运行时按「版本号」缓存——
+ * 发布接口每写一次内容就更新版本戳，版本变了才重新加载（跨服务器实例可靠）。
  */
 export const getContent = cache(async (): Promise<BlogContent> => {
   if (process.env.NODE_ENV === "production") {
-    globalThis.__blogContent ??= loadContent();
-    return globalThis.__blogContent;
+    const version = (await getRemoteContentVersion()) ?? "local";
+    globalThis.__blogContent ??= { version, data: loadContent() };
+    if (globalThis.__blogContent.version !== version) {
+      globalThis.__blogContent = { version, data: loadContent() };
+    }
+    return globalThis.__blogContent.data;
   }
   return loadContent();
 });

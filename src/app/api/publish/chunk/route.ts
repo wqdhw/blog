@@ -36,6 +36,7 @@ export async function POST(req: Request) {
   }
   const pwError = checkPassword(body);
   if (pwError) return json({ error: pwError.error }, pwError.status);
+  if (body.verify === true) return json({ ok: true }, 200);
 
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
