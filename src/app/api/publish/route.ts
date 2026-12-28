@@ -103,8 +103,12 @@ export async function POST(req: Request) {
     if (!/^[^/\\]+\.[A-Za-z0-9]+$/.test(f.name) || f.name.includes("..")) {
       return json({ error: `文件名不对：${String(f.name).slice(0, 40)}` }, 400);
     }
-    if (typeof f.blobUrl !== "string" || !f.blobUrl.startsWith("https://")) {
-      return json({ error: `「${f.name}」缺少文件地址（先完成直传）` }, 400);
+    const hasData = typeof f.data === "string";
+    const hasChunks = typeof f.chunks === "number" && f.chunks > 0;
+    if (!hasData && !hasChunks) return json({ error: `「${f.name}」缺少文件数据` }, 400);
+    if (hasData) {
+      const bytes = Math.ceil((f.data.length * 3) / 4);
+      if (bytes > 95 * 1024 * 1024) return json({ error: `${f.name} 超过 95 MB，GitHub 放不下` }, 400);
     }
   }
 
