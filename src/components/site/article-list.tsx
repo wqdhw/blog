@@ -4,7 +4,6 @@ import { postHref } from "@/lib/content";
 import { formatDate, readingTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { Thumb } from "./pic";
-import { TagPills } from "./tag-pills";
 
 /** 一行元信息：日期、篇数或阅读时长、标签 */
 export function PostMeta({
@@ -34,7 +33,16 @@ export function PostMeta({
       {parts.map((p, i) => (
         <span key={i}>{p}</span>
       ))}
-      {post.tags.length > 0 && <TagPills tags={post.tags.slice(0, tagLimit)} />}
+      {/* 这里不能放链接：这一行整体已经是链接，<a> 里不能再嵌 <a> */}
+      {post.tags.length > 0 && (
+        <ul className="flex flex-wrap gap-1.5">
+          {post.tags.slice(0, tagLimit).map((tag) => (
+            <li key={tag.slug} className="rounded-full border border-border px-2.5 py-0.5 text-muted">
+              {tag.name}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
