@@ -96,8 +96,36 @@ async function variant(src: Sharp, max: number, quality: number): Promise<{ data
 const inflight = new Map<string, Promise<ProcessedImage>>();
 
 /**
- * 把 content/ 里的一张图片处理成网页用图：原图复制一份（供「查看原图」），
+ * 构建时把每张图的处理结果记进清单；运行时（文件系统只读）直接读清单返回，
+ * 不再写文件、不再重复处理。清单文件 public/content-manifest.json 随部署打包。
+ */
+const manifestEntries = new Map<string, ProcessedImage>();
+let manifestLoaded = false;
+
+
+async function loadManifest(): Promise<void> {
+  if (manifestLoaded) return;
+  manifestLoaded = true;
+  try {
+    const raw = await fs.readFile(path.join(ROOT, "public", "content-manifest.json"), "utf8");
+    const obj = JSON.parse(raw) as Record<string, ProcessedImage>;
+    for (const [k, v] of Object.entries(obj)) manifestEntries.set(k, v);
+  } catch {
+    // 没有清单就正常处理
+  }
+}
+
+/** 构建结束后调用：把清单写到 public/（随部署打包，运行时只读使用）。 */
+export async function writeContentManifest(): Promise<void> {
+  const obj = Object.fromEntries(manifestEntries);
+  await fs.mkdir(PUBLIC_MEDIA, { recursive: true });
+  await fs.writeFile(path.join(ROOT, "public", "content-manifest.json"), JSON.stringify(obj), "utf8");
+}
+
+/**
+ * 把 content/ 里的一张图处理成网页用图：原图复制一份（供「查看原图」），
  * 另生成 2000 / 800 / 400 三档 WebP 和一张模糊占位图。
+ * 运行时文件系统只读（Vercel）时改用构建期生成的清单。
  */
 export function ensureLocalImage(sourcePath: string, postSlug: string): Promise<ProcessedImage> {
   const file = path.basename(sourcePath);
@@ -107,6 +135,9 @@ export function ensureLocalImage(sourcePath: string, postSlug: string): Promise<
   if (running) return running;
 
   const task = (async () => {
+    await loadManifest();
+    const manifestHit = manifestEntries.get(cacheKey);
+    if (manifestHit) return manifestHit;
     const outDir = path.join(PUBLIC_MEDIA, postSlug);
     const originalFile = path.join(outDir, file);
     const displayFile = path.join(outDir, `${base}-display.webp`);
@@ -162,7 +193,7 @@ export function ensureLocalImage(sourcePath: string, postSlug: string): Promise<
     ]);
     await fs.writeFile(metaFile, JSON.stringify({ sourceMtimeMs: stat.mtimeMs, sourceSize: stat.size, width, height, blurDataUrl }));
 
-    return {
+    const processed: ProcessedImage = {
       originalUrl: urlFor(postSlug, file),
       displayUrl: urlFor(postSlug, `${base}-display.webp`),
       thumbUrl: urlFor(postSlug, `${base}-thumb.webp`),
@@ -171,6 +202,8 @@ export function ensureLocalImage(sourcePath: string, postSlug: string): Promise<
       height,
       blurDataUrl,
     };
+    manifestEntries.set(cacheKey, processed);
+    return processed;
   })();
 
   inflight.set(cacheKey, task);
@@ -189,6 +222,10 @@ export function baseNameOf(file: string): string {
  */
 export async function ensureLocalFile(sourcePath: string, postSlug: string): Promise<string> {
   const file = path.basename(sourcePath);
+  await loadManifest();
+  // 清单里有（构建时已复制并随部署打包）：运行时直接返回静态地址，不写文件
+  const hit = manifestEntries.get(`${postSlug}/${file}`);
+  if (hit) return hit.originalUrl;
   const target = path.join(PUBLIC_MEDIA, postSlug, file);
   const [src, dst] = await Promise.all([fs.stat(sourcePath), fs.stat(target).catch(() => null)]);
   if (!dst || dst.size !== src.size || dst.mtimeMs < src.mtimeMs) {
