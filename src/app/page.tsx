@@ -5,12 +5,11 @@ import { ArticleList } from "@/components/site/article-list";
 import { MediaGrid } from "@/components/site/media-card";
 import { SectionHeading } from "@/components/site/section-heading";
 import { MoreLink } from "@/components/site/more-link";
-import { Stats } from "@/components/site/stats";
-import { getFeaturedPost, getRecentPosts, getStats } from "@/lib/content";
+import { getFeaturedPost, getRecentPosts } from "@/lib/content";
 import { siteConfig } from "@/site.config";
 
 export default async function HomePage() {
-  const [featured, recent, stats] = await Promise.all([getFeaturedPost(), getRecentPosts(12), getStats()]);
+  const [featured, recent] = await Promise.all([getFeaturedPost(), getRecentPosts(12)]);
   const articles = recent.filter((p) => p.kind === "article").slice(0, 5);
   const albums = recent.filter((p) => p.kind === "album").slice(0, 4);
 
@@ -44,18 +43,12 @@ export default async function HomePage() {
       </section>
 
       <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
-        <div className="grid gap-12 md:grid-cols-2 md:gap-16">
-          <div>
-            <div className="font-script text-3xl text-accent">about</div>
-            <h2 className="mt-1 font-serif text-4xl font-bold tracking-tight sm:text-5xl">{siteConfig.title}</h2>
-            <p className="mt-3 font-serif text-xl font-semibold text-muted sm:text-2xl">{siteConfig.description}</p>
-          </div>
-          <div>
-            <Stats stats={stats} />
-            <Link href="/about" className="mt-8 inline-flex items-center gap-2 text-sm text-muted transition hover:text-accent">
-              关于本站 <span aria-hidden="true">→</span>
-            </Link>
-          </div>
+        <div className="max-w-xl">
+          <div className="font-script text-3xl text-accent">about</div>
+          <p className="mt-3 font-serif text-2xl font-semibold leading-relaxed sm:text-3xl">{siteConfig.description}</p>
+          <Link href="/about" className="mt-8 inline-flex items-center gap-2 text-sm text-muted transition hover:text-accent">
+            关于本站 <span aria-hidden="true">→</span>
+          </Link>
         </div>
       </section>
     </PageShell>

@@ -15,7 +15,7 @@ import {
 } from "@/lib/github-commit";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { buildPost, parseTags, type PostMedia } from "@/lib/publish-post";
-import { extOf, grabPoster, isHeic, localDate, mbOf, mediaKindOf, resizeImage, VIDEO_MAX_BYTES } from "@/lib/publish-media";
+import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, uploadCheck } from "@/lib/publish-media";
 import { getServerSettings, getServerUnlock, getSettings, isUnlocked, saveSettings, setUnlocked, subscribe, subscribeUnlock } from "@/lib/publish-settings";
 
 /** 本地联调时可以指向模拟的 GitHub 接口：NEXT_PUBLIC_GITHUB_API=http://localhost:3999 */
@@ -194,12 +194,12 @@ export function PublishApp() {
     const added: Item[] = [];
     const skipped: string[] = [];
     for (const file of Array.from(list)) {
-      const kind = mediaKindOf(file);
-      if (!kind) {
-        skipped.push(isHeic(file) ? `${file.name}（HEIC 格式，请在手机相机的「格式」里选「兼容性最佳」）` : file.name);
+      const reason = uploadCheck(file);
+      if (reason) {
+        skipped.push(`${file.name}（${reason}）`);
         continue;
       }
-      added.push({ id: uid(), file, kind, preview: URL.createObjectURL(file), caption: "", state: "waiting" });
+      added.push({ id: uid(), file, kind: mediaKindOf(file)!, preview: URL.createObjectURL(file), caption: "", state: "waiting" });
     }
     if (skipped.length > 0) setRejected(skipped);
     if (added.length > 0) setRejected([]);
@@ -269,12 +269,13 @@ export function PublishApp() {
         try {
           const number = String(media.length + 1).padStart(2, "0");
           if (item.kind === "image") {
-            const image = await resizeImage(item.file);
+            // 原图直接上传：不缩放、不重编码
+            const image = keepOriginal(item.file);
             const file = `${number}${image.ext}`;
             files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await image.blob.arrayBuffer()) });
             media.push({ file, caption: item.caption.trim() || null });
           } else {
-            if (item.file.size > VIDEO_MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
+            if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
             const file = `${number}${extOf(item.file.name)}`;
             files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await item.file.arrayBuffer()) });
             let poster: string | null = null;
@@ -536,7 +537,7 @@ export function PublishApp() {
               </svg>
               <span className="text-base font-medium">选照片或视频</span>
               <span className="text-center text-xs leading-relaxed text-faint">
-                照片会自动缩到 2000 像素并去掉位置信息
+                照片按原图上传，保留原始画质
                 <br />
                 视频 50 MB 以内，会自动生成封面
               </span>

@@ -19,7 +19,7 @@ export default async function AboutPage() {
             <h1 className="mt-1 font-serif text-4xl font-bold tracking-tight sm:text-6xl">{siteConfig.title}</h1>
             <p className="mt-4 font-serif text-xl font-semibold text-muted sm:text-2xl">{siteConfig.description}</p>
           </div>
-          <Stats stats={stats} className="md:grid-cols-2" />
+          <Stats stats={stats} className="sm:grid-cols-3" />
         </div>
 
         <div className="mx-auto mt-16 max-w-3xl sm:mt-20">

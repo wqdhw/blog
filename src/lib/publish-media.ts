@@ -1,17 +1,16 @@
 /**
  * 发布页在浏览器里处理照片和视频：
- * - 照片缩到 2000 像素以内重新编码，顺带去掉 EXIF（含拍摄位置）
- * - 视频抽一帧作封面
- * 网站构建时会再从这些文件生成各档网页用图，所以这里不用管缩略图。
+ * - 照片按原图上传，不压缩、不重编码（网站构建时会再生成各档网页用图）
+ * - 视频原样上传，并抽一帧作封面
  */
 
-/** 和网站灯箱大图的尺寸一致（content-images.ts 的 DISPLAY_MAX） */
-export const WEB_MAX = 2000;
-const POSTER_MAX = 1280;
 /** GitHub 对单个文件 50 MB 以上会警告、100 MB 以上直接拒绝 */
-export const VIDEO_MAX_BYTES = 50 * 1024 * 1024;
+export const MAX_BYTES = 50 * 1024 * 1024;
+const POSTER_MAX = 1280;
 
-/** 网站能播放的视频格式（和 content-images.ts 保持一致） */
+/** 网站构建时能处理的图片格式（和 content-images.ts 保持一致） */
+const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"]);
+/** 网站能播放的视频格式 */
 const VIDEO_EXTS = new Set([".mp4", ".mov", ".m4v", ".webm"]);
 
 export type ProcessedImage = { blob: Blob; ext: string; width: number; height: number };
@@ -29,7 +28,7 @@ export function mediaKindOf(file: File): "image" | "video" | null {
 }
 
 export function isHeic(file: File): boolean {
-  return /^image\/hei[cf]/.test(file.type) || /\.hei[cf]$/i.test(file.name);
+  return /^image\/hei[cf]/.test(file.type) || /\.(hei[cf])$/i.test(file.name);
 }
 
 export function mbOf(bytes: number): string {
@@ -41,64 +40,40 @@ export function localDate(d = new Date()): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
-const JPEG_QUALITY = 0.86;
-const WEBP_QUALITY = 0.82;
-
-let encoderType: Promise<"image/webp" | "image/jpeg"> | null = null;
-
-/** 浏览器能不能把图片编码成 WebP（Safari 可能不支持），只测一次。 */
-function supportedType(): Promise<"image/webp" | "image/jpeg"> {
-  encoderType ??= (async () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = 1;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return "image/jpeg";
-    ctx.fillRect(0, 0, 1, 1);
-    return canvas.toDataURL("image/webp").startsWith("data:image/webp") ? "image/webp" : "image/jpeg";
-  })();
-  return encoderType;
+/** 发布前的检查：能传返回 null，不能传返回给用户看的原因。 */
+export function uploadCheck(file: File): string | null {
+  if (isHeic(file)) return "HEIC 格式，请在手机相机的「格式」里选「兼容性最佳」";
+  const kind = mediaKindOf(file);
+  if (!kind) return "不是照片也不是视频";
+  const ext = extOf(file.name);
+  if (kind === "image" && !IMAGE_EXTS.has(ext)) return "图片格式不支持，请用 JPG / PNG / WebP / GIF";
+  if (kind === "video" && !VIDEO_EXTS.has(ext)) return "视频格式不支持，请用 MP4 / MOV / WEBM";
+  if (file.size > MAX_BYTES) return `有 ${mbOf(file.size)}，超过 50 MB`;
+  return null;
 }
 
-function toBlob(canvas: HTMLCanvasElement, type: "image/webp" | "image/jpeg"): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((blob) => (blob && blob.type === type ? resolve(blob) : reject(new Error("图片压缩失败"))), type, type === "image/webp" ? WEBP_QUALITY : JPEG_QUALITY);
-  });
+/** 照片原样上传：不缩放、不重编码，保留原始画质（和原始文件一模一样的字节）。 */
+export function keepOriginal(file: File): { blob: Blob; ext: string } {
+  if (!IMAGE_EXTS.has(extOf(file.name))) throw new Error("图片格式不支持");
+  return { blob: file, ext: extOf(file.name) };
 }
 
 /** 把任意来源（解码后的图片、视频帧）画到不超过 max 像素的画布上。 */
-function fitCanvas(source: CanvasImageSource, width: number, height: number, max: number, whiteBackground: boolean): HTMLCanvasElement {
+function fitCanvas(source: CanvasImageSource, width: number, height: number, max: number): HTMLCanvasElement {
   const scale = Math.min(1, max / Math.max(width, height));
   const canvas = document.createElement("canvas");
   canvas.width = Math.max(1, Math.round(width * scale));
   canvas.height = Math.max(1, Math.round(height * scale));
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("浏览器不支持图片处理");
-  if (whiteBackground) {
-    // JPEG 没有透明通道，透明的 PNG 直接存会变成黑底
-    ctx.fillStyle = "#fff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-  }
+  if (!ctx) throw new Error("浏览器不支持视频处理");
   ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
   return canvas;
 }
 
-/** 照片缩到 2000 像素以内（不放大），重新编码成 WebP 或 JPEG。 */
-export async function resizeImage(file: Blob): Promise<ProcessedImage> {
-  let bitmap: ImageBitmap;
-  try {
-    // from-image：按 EXIF 方向摆正
-    bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
-  } catch {
-    throw new Error("这张图片处理不了，换 JPG 或 PNG 试试");
-  }
-  try {
-    const type = await supportedType();
-    const canvas = fitCanvas(bitmap, bitmap.width, bitmap.height, WEB_MAX, type === "image/jpeg");
-    const blob = await toBlob(canvas, type);
-    return { blob, ext: type === "image/webp" ? ".webp" : ".jpg", width: canvas.width, height: canvas.height };
-  } finally {
-    bitmap.close();
-  }
+function canvasToJpeg(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("封面生成失败"))), "image/jpeg", 0.85);
+  });
 }
 
 function waitFor(target: EventTarget, ok: string): Promise<void> {
@@ -133,8 +108,8 @@ export async function grabPoster(file: Blob): Promise<ProcessedImage> {
     video.currentTime = duration > 0 ? Math.min(1, duration / 2) : 0;
     await waitFor(video, "seeked");
     if (video.readyState < 2) await waitFor(video, "loadeddata");
-    const canvas = fitCanvas(video, video.videoWidth || 1280, video.videoHeight || 720, POSTER_MAX, true);
-    const blob = await toBlob(canvas, "image/jpeg");
+    const canvas = fitCanvas(video, video.videoWidth || 1280, video.videoHeight || 720, POSTER_MAX);
+    const blob = await canvasToJpeg(canvas);
     return { blob, ext: ".jpg", width: canvas.width, height: canvas.height };
   } finally {
     URL.revokeObjectURL(url);
