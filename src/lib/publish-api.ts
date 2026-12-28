@@ -41,7 +41,7 @@ export async function publishViaRelay(
     summary: string;
     kind: "album" | "recipe";
     location?: { text: string; detail: boolean; overview: boolean } | null;
-    media?: { kind: "image" | "video"; file: string; caption: string | null }[];
+    media?: { kind: "image" | "video"; file: string; caption?: string | null }[];
     steps?: { text: string; photo?: string | null }[];
     indexMd: string;
     files: RelayUploadedFile[];
