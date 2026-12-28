@@ -12,6 +12,8 @@
  *   3. 更新版本戳（posts/version），网站内容层据此重新加载
  *   4. revalidatePath 让静态页立即刷新；返回文章网址
  *
+ * 另有两个不带内容的模式：verify（只校验密码）、delete（按 slug 删除文章）。
+ *
  * 整个流程不经过 GitHub。
  */
 import { del, list, put } from "@vercel/blob";
@@ -46,6 +48,8 @@ type Payload = {
   files?: unknown;
   uploadId?: unknown;
   verify?: unknown;
+  delete?: unknown;
+  slug?: unknown;
 };
 
 function checkPassword(body: Payload): { error: string; status: number } | null {
@@ -77,6 +81,24 @@ export async function POST(req: Request) {
 
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
+  }
+
+  // ---- 删除模式：按 slug 删掉对象存储里的文章 JSON 和全部媒体，再刷新页面 ----
+  if (body.delete === true) {
+    const slug = asString(body.slug);
+    if (!slug || slug.includes("/") || slug.includes("..")) return json({ error: "slug 不对" }, 400);
+    try {
+      const post = await list({ prefix: `posts/${slug}.json`, limit: 1, token: blobToken() });
+      if (post.blobs.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      const media = await list({ prefix: `media/${slug}/`, limit: 1000, token: blobToken() });
+      await del([`posts/${slug}.json`, ...media.blobs.map((b) => b.pathname)], { token: blobToken() });
+      await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `删除失败：${message.slice(0, 160)}` }, 500);
+    }
+    revalidatePath("/", "layout");
+    return json({ deleted: slug }, 200);
   }
 
   // ---- 1) 解析并校验内容 ----
