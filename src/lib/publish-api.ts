@@ -34,7 +34,19 @@ export function bytesToBase64(bytes: Uint8Array): string {
 }
 
 export async function publishViaRelay(
-  payload: { title: string; indexMd: string; files: RelayUploadedFile[]; uploadId?: string },
+  payload: {
+    title: string;
+    date: string;
+    tags: string[];
+    summary: string;
+    kind: "album" | "recipe";
+    location?: { text: string; detail: boolean; overview: boolean } | null;
+    media?: { kind: "image" | "video"; file: string; caption: string | null }[];
+    steps?: { text: string; photo?: string | null }[];
+    indexMd: string;
+    files: RelayUploadedFile[];
+    uploadId?: string;
+  },
   password: string,
   signal?: AbortSignal,
 ): Promise<RelayResult> {
