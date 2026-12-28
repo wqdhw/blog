@@ -1,8 +1,16 @@
 # 在 NAS 上启动：cd 到这个目录，先复制 publisher.env.example 为 publisher.env 并填好，然后
 #   docker compose up -d --build
+#
+# 拉不动基础镜像时，在同级新建 .env 写一行 BASE_IMAGE=<国内镜像站>/library/node:22-bookworm-slim
 services:
   publisher:
-    build: .
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-node:22-bookworm-slim}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        DEBIAN_MIRROR: ${DEBIAN_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn}
+    image: blog-publisher:latest
     container_name: blog-publisher
     restart: unless-stopped
     env_file: publisher.env

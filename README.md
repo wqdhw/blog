@@ -117,9 +117,9 @@ media:
    - 有公网 IPv4（可向运营商申请，多数免费）：路由器端口映射 + DDNS
    - 都没有：内网穿透（网云穿、cpolar、花生壳，选带 HTTPS 的）
    - 必须是 **HTTPS**，否则浏览器会拦截网页里引用的图片和视频。Lucky 可以一并把证书申请做好。
-3. **启动发布助手**：把 `tools/publisher/` 整个目录复制到 NAS，`publisher.env.example` 复制为 `publisher.env` 并填好（GitHub 令牌只给博客仓库的 Contents 读写权限），然后 `docker compose up -d --build`。
+3. **启动发布助手**：把 `tools/publisher/` 整个目录复制到 NAS，`publisher.env.example` 复制为 `publisher.env` 并填好（GitHub 令牌只给博客仓库的 Contents 读写权限），然后 `docker compose up -d --build`。镜像默认走国内镜像源（清华的 apt、npmmirror）；Docker Hub 拉不动基础镜像时，在 `compose.yml` 旁边建一个 `.env` 写 `BASE_IMAGE=<镜像站>/library/node:22-bookworm-slim`。极空间支持网页版远程管理，这些步骤不在家也能做；路由器端口映射要在家做。
 4. **填 NAS 地址**：把第 2 步得到的地址填到 `src/site.config.ts` 的 `nas`，提交一次。
-5. **手机 App 设置**：打开相册自动备份；想发哪组，在 App 的文件管理里把它们放到共享目录的 `inbox/<相册名>/`。可以顺手放一个 `meta.txt`：
+5. **手机 App 设置**：打开相册自动备份；想发哪组，在 App 的文件管理里把它们放到共享目录的 `inbox/<相册名>/`（**文件夹名就是标题**）。可以顺手放一个 `meta.txt`：
 
 ```
 title: 周末爬山
@@ -148,7 +148,18 @@ npm run publish -- start                            # watch + serve
 2. 打开 [vercel.com](https://vercel.com)，用 GitHub 账号登录，Add New → Project，选这个仓库，Framework 保持 Next.js，直接 Deploy。**不需要填任何环境变量。**
 3. 以后每次推送都会自动重新构建上线。
 
-国内访问 `vercel.app` 域名经常被墙，建议买个域名后在 Vercel 项目的 Settings → Domains 里绑定。
+### 绑定自己的域名
+
+`xxx.vercel.app` 在国内经常打不开，绑自己的域名后国内就能访问了。
+
+1. 在阿里云或腾讯云购买域名（`.cn` 需要实名认证；网站托管在 Vercel，服务器在境外，**不需要备案**）。
+2. 在域名的 DNS 解析里加两条记录：
+   - `@`：A 记录 → `76.76.21.21`
+   - `www`：CNAME → `cname.vercel-dns.com`
+3. Vercel 项目的 Settings → Domains 里加上这两个域名，等几分钟证书自动签发。
+4. 把 `src/site.config.ts` 的 `url` 改成 `https://你的域名`，提交一次。
+
+同一个域名也给 NAS 用：加一条 `nas` 的 CNAME 或 A 记录指向家里，`nas.moumangtai.cn` 就是发布助手对外提供原图和视频的地址，HTTPS 证书靠它申请。
 
 ## 修改站点信息
 

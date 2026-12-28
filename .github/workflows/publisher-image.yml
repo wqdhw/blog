@@ -1,0 +1,41 @@
+# 备用方案：在 GitHub 上把发布助手构建成镜像并推到 GHCR，NAS 只需直接拉取。
+# 极空间的 Docker 界面如果支持“从 Dockerfile 构建”，就不需要这个，用 compose.yml 构建即可。
+# 手动运行：GitHub 仓库页 → Actions → Publish publisher image → Run workflow
+name: Publish publisher image
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the image name (must be lowercase)
+        id: prep
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/blog-publisher" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: tools/publisher
+          # GitHub 的服务器访问官方源更快
+          build-args: |
+            NPM_REGISTRY=
+            DEBIAN_MIRROR=
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.prep.outputs.image }}:latest
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
