@@ -107,19 +107,9 @@ media:
 第一次使用要设置一次：
 
 1. 生成 GitHub 令牌：GitHub 右上角头像 → Settings → 最下面的 Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。名字随便起，Expiration 选一年；Repository access 选 **Only select repositories**，勾选 `blog`；Permissions → Repository permissions → **Contents** 选 **Read and write**，其它不动。生成后复制那串 `github_pat_…`（只显示这一次）。
-2. 手机上打开 `/publish`，在「GitHub 设置」里粘贴令牌，点「保存并测试」，显示「已连接」就可以了。
+2. 手机上打开 `/publish`：第一次会直接让你粘贴令牌，粘好后点「保存并开始」，验证通过就进入发布界面；之后这台设备不再询问。
 
-令牌只保存在这台手机浏览器的本地存储里，不经过任何别的服务器。换手机或清除了浏览器数据就重新填一次；想作废，到 GitHub 的令牌页面点 Delete 即可。
-
-### 管理密码
-
-发布页默认谁都能打开（打开了也做不了什么：发布需要你自己设备里的令牌）。想给它加一道密码，在这台电脑上运行：
-
-```bash
-npm run password
-```
-
-按提示输入密码（屏幕上不显示，输两遍确认），它会生成校验值写进 `src/site.config.ts`，提交代码后手机打开 `/publish` 就要先输这道密码；解锁过的设备会记住，页面上随时可以「锁定后台」。说明两点：这是纯静态网站，这道密码挡的是「界面」——真正的钥匙是存在你自己设备里的令牌；校验值在公开仓库里，所以密码至少 8 位，别和你用在别处的密码相同。换密码就再跑一次上面的命令，换完后所有设备要重新输一次。
+令牌只保存在这台手机浏览器的本地存储里，不经过任何别的服务器。换手机或清除了浏览器数据就重新填一次；想作废，到 GitHub 的令牌页面点 Delete 即可。发布页右上角的「更换令牌」可以随时换。
 
 发布页会做的事：
 

@@ -23,12 +23,6 @@ export const siteConfig = {
    * 代码仓库（GitHub 的 owner/repo）和分支。手机发布页（/publish）默认发到这里，页面的设置里也能改。
    */
   github: { repo: "wqdhw/blog", branch: "main" },
-  /**
-   * 发布页（/publish）的管理密码，在电脑上运行 npm run password 设置。
-   * 这里存的是随机盐和密码的校验值（不是密码本身）；两项都留空表示不设密码。
-   * 仓库是公开的，所以密码本身要至少 8 位、别和用在别处的密码相同。
-   */
-  publish: { passwordSalt: "4643674e5894d195c46d7b3063b4c303", passwordHash: "0348e4243307e39ef0ab9af2b8c040272651ed80fe62f42313d2b0d2adf2f573" },
   /** 首页 / 文章列表每页几篇 */
   postsPerPage: 8,
   /** 照片墙每页几篇 */

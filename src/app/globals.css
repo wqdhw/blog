@@ -54,6 +54,8 @@
 
 html {
   color-scheme: light;
+  /* 始终预留滚动条位置：页面长短不同时内容不会左右轻跳 */
+  scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
 }
 @media (prefers-color-scheme: dark) {

@@ -16,7 +16,7 @@ import {
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { buildPost, parseTags, type PostMedia } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, uploadCheck } from "@/lib/publish-media";
-import { getServerSettings, getServerUnlock, getSettings, isUnlocked, saveSettings, setUnlocked, subscribe, subscribeUnlock } from "@/lib/publish-settings";
+import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
 /** 本地联调时可以指向模拟的 GitHub 接口：NEXT_PUBLIC_GITHUB_API=http://localhost:3999 */
 const GITHUB_API = process.env.NEXT_PUBLIC_GITHUB_API?.trim() || "https://api.github.com";
@@ -39,8 +39,6 @@ type Phase =
   | { status: "done"; title: string; slug: string; commitUrl: string; skipped: string[] }
   | { status: "error"; message: string };
 
-type LinkState = { state: "testing" } | { state: "ok"; message: string } | { state: "fail"; message: string };
-
 const PRIMARY =
   "inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-6 text-base font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40";
 const SECONDARY =
@@ -49,15 +47,6 @@ const INPUT =
   "w-full rounded-xl border border-border bg-background px-4 py-3 text-base text-foreground outline-none transition placeholder:text-faint focus:border-accent disabled:opacity-60";
 
 const STATE_LABEL = { working: "处理中", done: "完成", skipped: "跳过" } as const;
-
-/** 解锁标记存在 localStorage，值就是配置里的校验值：改密码后旧标记自动失效（key 在 publish-settings 里） */
-
-const gateOn = Boolean(siteConfig.publish.passwordHash && siteConfig.publish.passwordSalt);
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 function uid(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -83,54 +72,72 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   );
 }
 
-/** 管理密码解锁页：校验值由 npm run password 生成、写在 site.config.ts 里。 */
-function Gate() {
+function target(token: string): GithubTarget {
+  return { api: GITHUB_API, token, repo: siteConfig.github.repo, branch: siteConfig.github.branch };
+}
+
+/** 第一次使用：粘贴一次 GitHub 令牌，存在这台设备的浏览器里，之后直接进入发布。 */
+function TokenSetup() {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!value || busy) return;
+    const token = value.trim();
+    if (!token || busy) return;
     setBusy(true);
     setError(null);
     try {
-      if (!globalThis.crypto?.subtle) throw new Error("这个页面要在 HTTPS（或本地）环境打开才能验证密码");
-      const hex = await sha256Hex(`${siteConfig.publish.passwordSalt}:${value}`);
-      if (hex !== siteConfig.publish.passwordHash) throw new Error("密码不对，再试一次");
-      setUnlocked(true);
+      await probeGithub(target(token));
+      saveSettings({ token });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(describeGithubError(err));
     } finally {
       setBusy(false);
-      setValue("");
     }
   }
 
   return (
     <div>
       <BackLink />
-      <form onSubmit={submit} className="mt-16 rounded-3xl bg-ink p-6 text-white sm:p-10">
-        <div className="font-script text-3xl text-accent">admin</div>
-        <h1 className="mt-1 font-serif text-3xl font-bold tracking-tight sm:text-4xl">博客后台</h1>
-        <p className="mt-3 text-sm text-white/70">这个页面只限站长使用，输入管理密码继续。</p>
+      <h1 className="mt-4 font-serif text-4xl font-bold tracking-tight">发布</h1>
+      <p className="mt-2 text-muted">第一次使用要放一把 GitHub 令牌在这里，之后这台设备会记住，直接进入发布。</p>
+      <form onSubmit={submit} autoComplete="off" className="mt-8 rounded-3xl bg-ink p-6 text-white sm:p-10">
+        <div className="font-script text-3xl text-accent">setup</div>
+        <p className="mt-3 text-sm leading-relaxed text-white/70">
+          令牌只保存在这台设备的浏览器里，不会发到别处；只需要博客仓库的 Contents 读写权限。
+          <a
+            href="https://github.com/settings/personal-access-tokens/new"
+            target="_blank"
+            rel="noreferrer"
+            className="text-accent underline underline-offset-2"
+          >
+            去 GitHub 生成
+          </a>
+          （Fine-grained token，只勾选 {siteConfig.github.repo}）。
+        </p>
         <input
-          aria-label="管理密码"
+          aria-label="GitHub 令牌"
           type="password"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          autoComplete="current-password"
+          autoComplete="off"
+          spellCheck={false}
           className="mt-6 w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-base text-white outline-none transition placeholder:text-white/40 focus:border-accent"
-          placeholder="管理密码"
+          placeholder="github_pat_…"
         />
         {error && (
           <p role="alert" className="mt-3 text-sm text-accent">
             {error}
           </p>
         )}
-        <button type="submit" disabled={busy || !value} className={cn(PRIMARY, "mt-6 w-full sm:w-auto")}>
-          {busy ? "验证中…" : "解锁"}
+        <button type="submit" disabled={busy || !value.trim()} className={cn(PRIMARY, "mt-6 w-full sm:w-auto")}>
+          {busy ? "验证中…" : "保存并开始"}
         </button>
+        <p className="mt-5 text-xs text-white/50">
+          发布到 {siteConfig.github.repo} 的 {siteConfig.github.branch} 分支。
+        </p>
       </form>
     </div>
   );
@@ -138,11 +145,6 @@ function Gate() {
 
 export function PublishApp() {
   const settings = useSyncExternalStore(subscribe, getSettings, getServerSettings);
-  // 解锁状态走外部 store：服务端固定「未解锁」，水合后再换真实状态，避免两边不一致
-  const unlocked = useSyncExternalStore(subscribeUnlock, isUnlocked, getServerUnlock);
-  const [tokenDraft, setTokenDraft] = useState("");
-  const [showSettings, setShowSettings] = useState(false);
-  const [link, setLink] = useState<LinkState | null>(null);
 
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(() => localDate());
@@ -157,37 +159,6 @@ export function PublishApp() {
   const picker = useRef<HTMLInputElement>(null);
   const stopper = useRef<AbortController | null>(null);
   const running = phase.status === "running";
-  const settingsOpen = !settings.token || showSettings;
-
-  function target(): GithubTarget | null {
-    const repo = settings.repo.trim();
-    const branch = settings.branch.trim();
-    if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-      setLink({ state: "fail", message: "仓库要写成「用户名/仓库名」，例如 wqdhw/blog" });
-      return null;
-    }
-    return { api: GITHUB_API, token: settings.token, repo, branch };
-  }
-
-  async function testConnection() {
-    const typed = tokenDraft.trim();
-    // 留空表示沿用已保存的令牌
-    saveSettings({ token: typed || settings.token });
-    setTokenDraft("");
-    if (!typed && !settings.token) {
-      setLink({ state: "fail", message: "请先填写令牌" });
-      return;
-    }
-    const current = target();
-    if (!current) return;
-    setLink({ state: "testing" });
-    try {
-      const name = await probeGithub({ ...current, token: typed || settings.token });
-      setLink({ state: "ok", message: `已连接：${name} 的 ${current.branch} 分支` });
-    } catch (err) {
-      setLink({ state: "fail", message: describeGithubError(err, current) });
-    }
-  }
 
   function addFiles(list: FileList | null) {
     if (!list || running) return;
@@ -217,7 +188,7 @@ export function PublishApp() {
     setItems((prev) => prev.filter((x) => x.id !== item.id));
   }
 
-  /** 回到空白表单（设置保留） */
+  /** 回到空白表单（令牌保留） */
   function reset() {
     for (const item of items) URL.revokeObjectURL(item.preview);
     setItems([]);
@@ -237,16 +208,7 @@ export function PublishApp() {
   async function publish() {
     const name = title.trim();
     if (!name || items.length === 0 || running) return;
-    const current = target();
-    if (!current) {
-      setShowSettings(true);
-      return;
-    }
-    if (!current.token) {
-      setLink({ state: "fail", message: "先在这里填好 GitHub 令牌" });
-      setShowSettings(true);
-      return;
-    }
+    const current = target(settings.token);
 
     const controller = new AbortController();
     stopper.current = controller;
@@ -333,7 +295,7 @@ export function PublishApp() {
   const percent = running ? Math.round((phase.done / phase.total) * 100) : 0;
   const canPublish = title.trim().length > 0 && items.length > 0 && !running;
 
-  if (gateOn && !unlocked) return <Gate />;
+  if (!settings.token) return <TokenSetup />;
 
   if (phase.status === "done") {
     return (
@@ -374,110 +336,13 @@ export function PublishApp() {
       <BackLink />
       <div className="mt-4 flex items-center justify-between gap-4">
         <h1 className="font-serif text-4xl font-bold tracking-tight">发布</h1>
-        {gateOn && (
-          <button
-            type="button"
-            onClick={() => setUnlocked(false)}
-            className="text-sm text-muted transition hover:text-foreground"
-          >
-            锁定后台
-          </button>
-        )}
+        <button type="button" onClick={() => saveSettings({ token: "" })} className="text-sm text-muted transition hover:text-foreground">
+          更换令牌
+        </button>
       </div>
       <p className="mt-2 text-muted">选几张照片或一段视频，写个标题，一两分钟后就能在博客上看到。</p>
 
-      <section className="mt-8 rounded-3xl border border-border p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="font-serif text-xl font-bold">GitHub 设置</h2>
-          {settings.token && (
-            <button type="button" onClick={() => setShowSettings((v) => !v)} className="text-sm text-muted transition hover:text-foreground">
-              {showSettings ? "收起" : "修改"}
-            </button>
-          )}
-        </div>
-
-        {settingsOpen && (
-          <form
-            className="mt-5 space-y-4"
-            autoComplete="off"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void testConnection();
-            }}
-          >
-            <div className="grid gap-4 sm:grid-cols-[1fr_8rem]">
-              <Field label="仓库" hint="写成「用户名/仓库名」">
-                {(id, hintId) => (
-                  <input
-                    id={id}
-                    aria-describedby={hintId}
-                    className={INPUT}
-                    value={settings.repo}
-                    onChange={(e) => saveSettings({ repo: e.target.value })}
-                    spellCheck={false}
-                  />
-                )}
-              </Field>
-              <Field label="分支">
-                {(id) => (
-                  <input id={id} className={INPUT} value={settings.branch} onChange={(e) => saveSettings({ branch: e.target.value })} spellCheck={false} />
-                )}
-              </Field>
-            </div>
-            <Field
-              label="令牌"
-              hint={
-                <>
-                  只保存在这台设备的浏览器里，不会发到别处。
-                  <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer" className="text-accent underline underline-offset-2">
-                    去 GitHub 生成一个
-                  </a>
-                  （Fine-grained token，只勾选博客仓库，权限给 Contents 读写）。
-                </>
-              }
-            >
-              {(id, hintId) => (
-                <input
-                  id={id}
-                  aria-describedby={hintId}
-                  type="password"
-                  className={INPUT}
-                  value={tokenDraft}
-                  onChange={(e) => setTokenDraft(e.target.value)}
-                  placeholder={settings.token ? "已保存，不换就留空" : "github_pat_…"}
-                  spellCheck={false}
-                />
-              )}
-            </Field>
-            <div className="flex flex-wrap items-center gap-3">
-              <button type="submit" className={SECONDARY} disabled={link?.state === "testing"}>
-                {link?.state === "testing" ? "连接中…" : "保存并测试"}
-              </button>
-              {settings.token && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    saveSettings({ token: "" });
-                    setLink(null);
-                  }}
-                  className="text-sm text-muted transition hover:text-foreground"
-                >
-                  清除令牌
-                </button>
-              )}
-            </div>
-          </form>
-        )}
-
-        {link && link.state !== "testing" && (
-          <p role="status" className={cn("mt-4 text-sm", link.state === "ok" ? "text-muted" : "text-accent")}>
-            {link.state === "ok" ? "✓ " : ""}
-            {link.message}
-          </p>
-        )}
-      </section>
-
-      <section className="mt-6 space-y-5">
+      <section className="mt-8 space-y-5">
         <div className={cn("grid gap-4 sm:grid-cols-[1fr_10rem]", running && "opacity-60")}>
           <Field label="标题">
             {(id) => (
