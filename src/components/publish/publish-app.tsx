@@ -4,7 +4,7 @@ import { useId, useRef, useState, useSyncExternalStore, type FormEvent, type Rea
 import Link from "next/link";
 import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
-import { bytesToBase64, INLINE_MAX, publishViaRelay, uploadChunksToRelay, verifyPassword, type RelayUploadedFile } from "@/lib/publish-api";
+import { bytesToBase64, deletePublishedPost, INLINE_MAX, listPublishedPosts, publishViaRelay, uploadChunksToRelay, verifyPassword, type PublishedPostInfo, type RelayUploadedFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
@@ -143,6 +143,13 @@ export function PublishApp() {
   const [steps, setSteps] = useState<Step[]>([]);
   const [rejected, setRejected] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
+
+  // 已发布管理（列出/删除通过发布页发出去的内容）
+  const [showManage, setShowManage] = useState(false);
+  const [managePosts, setManagePosts] = useState<PublishedPostInfo[] | null>(null);
+  const [manageBusy, setManageBusy] = useState<string | null>(null);
+  const [manageConfirm, setManageConfirm] = useState<string | null>(null);
+  const [manageError, setManageError] = useState<string | null>(null);
 
   const picker = useRef<HTMLInputElement>(null);
   const stepPicker = useRef<HTMLInputElement>(null);
@@ -289,6 +296,38 @@ export function PublishApp() {
   function backToEdit() {
     setItems((prev) => prev.map((item) => ({ ...item, state: "waiting" as const, note: undefined })));
     setPhase({ status: "idle" });
+  }
+
+  /** 展开/收起已发布管理；展开时拉一次列表 */
+  async function toggleManage() {
+    if (showManage) {
+      setShowManage(false);
+      return;
+    }
+    setShowManage(true);
+    setManageError(null);
+    setManagePosts(null);
+    setManageConfirm(null);
+    try {
+      setManagePosts(await listPublishedPosts(settings.password));
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /** 删除一篇已发布的文章（第二步确认后才会真正删） */
+  async function removePost(slug: string) {
+    setManageBusy(slug);
+    setManageError(null);
+    try {
+      await deletePublishedPost(slug, settings.password);
+      setManageConfirm(null);
+      setManagePosts((prev) => prev?.filter((p) => p.slug !== slug) ?? null);
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setManageBusy(null);
+    }
   }
 
   async function publish() {
@@ -823,6 +862,84 @@ export function PublishApp() {
             </>
           )}
         </div>
+      </section>
+
+      {/* 已发布管理：列出并删除通过发布页发出去的内容（仓库里的示例文章不在这里） */}
+      <section aria-label="已发布管理" className="mt-12 border-t border-border pt-6">
+        <button
+          type="button"
+          onClick={() => void toggleManage()}
+          disabled={running}
+          aria-expanded={showManage}
+          className="text-sm font-medium text-muted transition hover:text-foreground disabled:opacity-40"
+        >
+          {showManage ? "收起已发布管理 ▴" : "已发布管理 ▾"}
+        </button>
+        {showManage && (
+          <div className="mt-4">
+            {manageError && (
+              <p role="alert" className="text-sm text-accent">
+                {manageError}
+              </p>
+            )}
+            {!manageError && managePosts === null && <p className="text-sm text-faint">读取中…</p>}
+            {managePosts?.length === 0 && <p className="text-sm text-faint">还没有通过发布页发过内容。</p>}
+            {managePosts && managePosts.length > 0 && (
+              <ul className="space-y-2">
+                {managePosts.map((p) => (
+                  <li key={p.slug} className="flex items-center gap-3 rounded-2xl border border-border p-3">
+                    <div className="min-w-0 flex-1">
+                      <a
+                        href={`${siteConfig.url}/posts/${encodeURIComponent(p.slug)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block truncate text-sm font-medium transition hover:text-accent"
+                      >
+                        {p.title}
+                      </a>
+                      <p className="mt-0.5 text-xs text-faint">
+                        {p.date ? `${p.date.slice(0, 10)} · ` : ""}
+                        {p.kind === "recipe" ? "食谱" : `${p.mediaCount} 张照片/视频`}
+                      </p>
+                    </div>
+                    {manageConfirm === p.slug ? (
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void removePost(p.slug)}
+                          disabled={manageBusy !== null}
+                          className="min-h-9 rounded-full bg-accent px-3 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-40"
+                        >
+                          {manageBusy === p.slug ? "删除中…" : "确认删除"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setManageConfirm(null)}
+                          disabled={manageBusy !== null}
+                          className="min-h-9 rounded-full border border-border px-3 text-xs transition hover:border-foreground disabled:opacity-40"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setManageConfirm(p.slug)}
+                        disabled={manageBusy !== null}
+                        className="min-h-9 shrink-0 rounded-full border border-border px-3 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                      >
+                        删除
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {managePosts && managePosts.length > 0 && (
+              <p className="mt-3 text-xs leading-relaxed text-faint">删除后网站会在一两分钟内更新；发错的段落、日期也可以重新发一篇再删旧的。</p>
+            )}
+          </div>
+        )}
       </section>
     </div>
   );

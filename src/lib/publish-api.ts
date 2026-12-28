@@ -94,6 +94,26 @@ export async function deletePublishedPost(
   if (!res.ok) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
 }
 
+export type PublishedPostInfo = {
+  slug: string;
+  title: string;
+  date: string | null;
+  kind: "album" | "recipe";
+  mediaCount: number;
+};
+
+/** 列出服务器上所有已发布的文章（管理界面用）。 */
+export async function listPublishedPosts(password: string): Promise<PublishedPostInfo[]> {
+  const res = await fetch("/api/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password, list: true }),
+  });
+  const data = (await res.json().catch(() => null)) as { error?: string; posts?: PublishedPostInfo[] } | null;
+  if (!res.ok || !Array.isArray(data?.posts)) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
+  return data.posts;
+}
+
 /** 把一个大文件分块经中转写进对象存储，返回提交时需要的分块数量。 */
 export async function uploadChunksToRelay(
   password: string,

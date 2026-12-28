@@ -49,6 +49,7 @@ type Payload = {
   uploadId?: unknown;
   verify?: unknown;
   delete?: unknown;
+  list?: unknown;
   slug?: unknown;
 };
 
@@ -81,6 +82,35 @@ export async function POST(req: Request) {
 
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
+  }
+
+  // ---- 列表模式：返回对象存储里所有已发布文章的简要信息（管理界面用） ----
+  if (body.list === true) {
+    try {
+      const { blobs } = await list({ prefix: "posts/", limit: 1000, token: blobToken() });
+      const posts = await Promise.all(
+        blobs
+          .filter((b) => b.pathname.endsWith(".json"))
+          .map(async (b) => {
+            const res = await fetch(b.url, { cache: "no-store" });
+            if (!res.ok) return null;
+            const json = (await res.json().catch(() => null)) as { slug?: unknown; title?: unknown; date?: unknown; kind?: unknown; media?: unknown } | null;
+            if (!json || typeof json.slug !== "string") return null;
+            return {
+              slug: json.slug,
+              title: typeof json.title === "string" ? json.title : json.slug,
+              date: typeof json.date === "string" ? json.date : null,
+              kind: json.kind === "recipe" ? "recipe" : "album",
+              mediaCount: Array.isArray(json.media) ? json.media.length : 0,
+            };
+          }),
+      );
+      const sorted = posts.filter((p): p is NonNullable<(typeof posts)[number]> => p !== null).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
+      return json({ posts: sorted }, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `读取文章列表失败：${message.slice(0, 160)}` }, 500);
+    }
   }
 
   // ---- 删除模式：按 slug 删掉对象存储里的文章 JSON 和全部媒体，再刷新页面 ----
