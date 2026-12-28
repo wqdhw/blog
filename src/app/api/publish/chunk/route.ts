@@ -53,7 +53,7 @@ export async function POST(req: Request) {
 
   try {
     const blob = await put(
-      `publish/${uploadId}/${name}.${String(index).padStart(4, "0")}.part`,
+      `chunks/${uploadId}/${name}.${String(index).padStart(4, "0")}.part`,
       new Blob([decodeBase64(data)]),
       { access: "public", token: process.env.BLOB_READ_WRITE_TOKEN || undefined, addRandomSuffix: false },
     );
