@@ -6,7 +6,7 @@
 - 文章用 Markdown 写；照片自动生成 2000 / 800 / 400 三档网页用图和模糊占位
 - 图集里可以混排照片和视频；灯箱支持手机滑动、电脑键盘切换
 - 深色 / 浅色模式跟随系统
-- 用极空间 NAS 的手机 App 上传，NAS 上的发布助手自动发布（见[用手机发布](#用手机发布nas-发布助手)）
+- 手机上打开自带的发布页就能发照片和视频（见[用手机发布](#用手机发布发布页)）
 
 ## 目录结构
 
@@ -19,8 +19,10 @@ content/
       index.md             标题、日期、标签、图集列表
       01.jpg
 src/                       网站代码
-  site.config.ts           站点名称、简介、NAS 地址都在这里改
-tools/publisher/           NAS 上的发布助手
+  site.config.ts           站点名称、简介、仓库地址都在这里改
+  app/publish/             手机发布页（/publish）
+  lib/publish-*.ts         发布页用到的处理逻辑
+tools/publisher/           发布助手命令行工具（在电脑上运行）
 scripts/build-content.ts   构建前检查内容、生成网页用图
 ```
 
@@ -86,7 +88,7 @@ media:
     caption: 海边的风
 ```
 
-视频一般不放进仓库（单文件 100 MB 上限，仓库也会变大），而是放在家里的 NAS 上，用 `nas://` 地址引用：
+发布页发上来的视频就是这样放在文章文件夹里的。单个文件别超过 50 MB（GitHub 的上限是 100 MB），太长的先剪短或压缩；视频多了仓库会变大，重要的长视频建议传到 B 站再放链接。更大的视频也可以放在能公网访问的 NAS 上，用 `nas://` 地址引用：
 
 ```md
 media:
@@ -98,28 +100,46 @@ media:
 
 `nas://` 会在 `src/site.config.ts` 的 `nas` 里拼上 NAS 的公网地址。没填之前，这类地址在页面上显示“NAS 地址未配置”的占位，其它内容不受影响。
 
-## 用手机发布：NAS 发布助手
+## 用手机发布：发布页
 
-手机拍照 → 极空间 App 自动备份到 NAS → 发布助手自动处理并提交到 GitHub → 博客更新。设置一次，以后只管拍照。
+博客自带一个发布页，地址是 `你的域名/publish`：手机上打开 → 选照片或视频 → 写个标题 → 点「发布」，一两分钟后上线。建议用浏览器菜单里的「添加到主屏幕」放到手机桌面，用起来和 App 一样。
 
+第一次使用要设置一次：
+
+1. 生成 GitHub 令牌：GitHub 右上角头像 → Settings → 最下面的 Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。名字随便起，Expiration 选一年；Repository access 选 **Only select repositories**，勾选 `blog`；Permissions → Repository permissions → **Contents** 选 **Read and write**，其它不动。生成后复制那串 `github_pat_…`（只显示这一次）。
+2. 手机上打开 `/publish`，在「GitHub 设置」里粘贴令牌，点「保存并测试」，显示「已连接」就可以了。
+
+令牌只保存在这台手机浏览器的本地存储里，不经过任何别的服务器。换手机或清除了浏览器数据就重新填一次；想作废，到 GitHub 的令牌页面点 Delete 即可。
+
+### 管理密码
+
+发布页默认谁都能打开（打开了也做不了什么：发布需要你自己设备里的令牌）。想给它加一道密码，在这台电脑上运行：
+
+```bash
+npm run password
 ```
-手机（极空间 App）                 NAS（发布助手）                   GitHub / 网站
-相册自动备份  ──▶  待发布/<相册名>/  ──▶  缩成网页用图、抽封面帧  ──▶  提交到仓库 → 自动构建
-                    （你挑出来要发的）     原图和视频放到「对外」目录       ↓
-                                                              一两分钟后上线
+
+按提示输入密码（屏幕上不显示，输两遍确认），它会生成校验值写进 `src/site.config.ts`，提交代码后手机打开 `/publish` 就要先输这道密码；解锁过的设备会记住，页面上随时可以「锁定后台」。说明两点：这是纯静态网站，这道密码挡的是「界面」——真正的钥匙是存在你自己设备里的令牌；校验值在公开仓库里，所以密码至少 8 位，别和你用在别处的密码相同。换密码就再跑一次上面的命令，换完后所有设备要重新输一次。
+
+发布页会做的事：
+
+- 照片在手机上先缩到 2000 像素以内、去掉 EXIF（包括拍摄位置）再上传，仓库里只有缩小后的图
+- 视频 50 MB 以内可以直接发，会自动抽一帧作封面
+- 标题就是网址；已经有同名文章时自动在后面加 -2、-3
+- 生成 `content/posts/<标题>/index.md`，标题、标签、说明和正文之后都可以在 GitHub 网页上改
+
+## NAS 和发布助手
+
+极空间 App 的相册自动备份照常用：它是你所有原图和视频的备份，博客不依赖它。
+
+博客的图片要能让访客直接打开，所以放在仓库里、由 Vercel 提供。极空间 **Q2C 这类 ARM 入门机型不支持 Docker**，程序没法在它上面常驻运行，所以「手机备份到 NAS → NAS 自动发布」在 Q2C 上做不到，手机发布改用上面的发布页。以后换了支持 Docker 的机型（极空间的 x86 机型），或者想在自己的电脑上一次发一整个文件夹，可以用 `tools/publisher/` 里的发布助手，在博客仓库目录下运行：
+
+```bash
+npm run publish -- import <相册文件夹> --repo .      # 缩图、生成 index.md 写进仓库，然后自己提交
+npm run publish -- import <相册文件夹>              # 直接提交到 GitHub（需要先设置 GITHUB_TOKEN、GITHUB_REPO）
 ```
 
-发布助手在 `tools/publisher/`，回家后按下面的清单做（到时候可以让 AI 助手继续帮你操作）：
-
-1. **确认极空间支持 Docker**：四盘位或 x86 机型基本都支持。不支持的话，发布助手也可以在电脑上跑：`npm run publish -- import "<NAS 上的相册文件夹>" --repo .`，然后自己提交。
-2. **让外网能访问 NAS**（视频和原图要通过它播放），按顺序试：
-   - 有公网 IPv6：路由器开 IPv6，用 DDNS 绑一个域名（极空间自带 DDNS 或 Docker 里的 Lucky）
-   - 有公网 IPv4（可向运营商申请，多数免费）：路由器端口映射 + DDNS
-   - 都没有：内网穿透（网云穿、cpolar、花生壳，选带 HTTPS 的）
-   - 必须是 **HTTPS**，否则浏览器会拦截网页里引用的图片和视频。Lucky 可以一并把证书申请做好。
-3. **启动发布助手**：把 `tools/publisher/` 整个目录复制到 NAS，`publisher.env.example` 复制为 `publisher.env` 并填好（GitHub 令牌只给博客仓库的 Contents 读写权限），然后 `docker compose up -d --build`。镜像默认走国内镜像源（清华的 apt、npmmirror）；Docker Hub 拉不动基础镜像时，在 `compose.yml` 旁边建一个 `.env` 写 `BASE_IMAGE=<镜像站>/library/node:22-bookworm-slim`。极空间支持网页版远程管理，这些步骤不在家也能做；路由器端口映射要在家做。
-4. **填 NAS 地址**：把第 2 步得到的地址填到 `src/site.config.ts` 的 `nas`，提交一次。
-5. **手机 App 设置**：打开相册自动备份；想发哪组，在 App 的文件管理里把它们放到共享目录的 `inbox/<相册名>/`（**文件夹名就是标题**）。可以顺手放一个 `meta.txt`：
+文件夹名就是标题，可以在里面放一个 `meta.txt` 写标题、标签和每张图的说明：
 
 ```
 title: 周末爬山
@@ -127,24 +147,11 @@ tags: 摄影, 爬山
 caption IMG_0001.jpg: 山脚
 ```
 
-文件夹 90 秒没有变化（等手机传完）就会自动发布，处理完挪到 `done/`；失败的会带上「失败-」前缀，改好后去掉前缀放回 `inbox/` 即可。
-
-发布助手的命令：
-
-```bash
-npm run publish -- import <相册文件夹> [--repo .]   # 立刻发布一个文件夹
-npm run publish -- watch                            # 监视待发布文件夹（NAS 上常驻）
-npm run publish -- serve --port 8080                # 对外提供原图和视频（支持断点续传）
-npm run publish -- start                            # watch + serve
-```
+用 Docker 常驻、自动监视文件夹的用法见 `tools/publisher/` 里的 `compose.yml` 和 `publisher.env.example`。
 
 ## 部署到 Vercel（公网访问）
 
-1. 在 GitHub 新建一个空仓库，推送代码：
-   ```bash
-   git remote add origin https://github.com/<用户名>/<仓库名>.git
-   git push -u origin main
-   ```
+1. 代码在 GitHub 仓库 `wqdhw/blog` 里。以后在电脑上改完代码 `git push` 一下就行；小改动也可以直接在 GitHub 网页上编辑文件。
 2. 打开 [vercel.com](https://vercel.com)，用 GitHub 账号登录，Add New → Project，选这个仓库，Framework 保持 Next.js，直接 Deploy。**不需要填任何环境变量。**
 3. 以后每次推送都会自动重新构建上线。
 
@@ -159,11 +166,11 @@ npm run publish -- start                            # watch + serve
 3. Vercel 项目的 Settings → Domains 里加上这两个域名，等几分钟证书自动签发。
 4. 把 `src/site.config.ts` 的 `url` 改成 `https://你的域名`，提交一次。
 
-同一个域名也给 NAS 用：加一条 `nas` 的 CNAME 或 A 记录指向家里，`nas.moumangtai.cn` 就是发布助手对外提供原图和视频的地址，HTTPS 证书靠它申请。
+以后想让文章引用 NAS 上的大文件（见「发视频」里的 `nas://`），要让 NAS 能从外网访问：在家里的路由器上做端口映射或开 IPv6，再给 `nas` 加一条 DNS 记录指向家里，地址填进 `src/site.config.ts` 的 `nas`。
 
 ## 修改站点信息
 
-站点名称、简介、页脚标语、NAS 地址都在 `src/site.config.ts`。关于页在 `content/about.md`。
+站点名称、简介、页脚标语、GitHub 仓库和 NAS 地址都在 `src/site.config.ts`。关于页在 `content/about.md`。
 
 ## 常见问题
 
@@ -171,13 +178,19 @@ npm run publish -- start                            # watch + serve
 按提示改对应的文件即可。常见原因：缺少 `date`、`media` 里写了不存在的文件名、两篇内容重名（文件名就是网址，不能重复）。
 
 **iPhone 拍的照片是 HEIC，视频是 HEVC**
-很多浏览器和工具都不认。在手机的“相机 → 格式”里选“兼容性最佳”（照片变 JPG、视频变 H.264），一劳永逸。发布助手会跳过处理不了的文件并在日志里列出来；视频转码（需要 ffmpeg）默认开启，会转成 1080p H.264。
+很多浏览器和工具都不认。在手机的“相机 → 格式”里选“兼容性最佳”（照片变 JPG、视频变 H.264），一劳永逸。发布页遇到 HEIC 会跳过并提示你；HEVC 视频能发上去，但很多浏览器放不了。
+
+**发布页提示令牌无效或没有权限**
+到 GitHub 的令牌页面重新生成一个：只勾选博客仓库，权限给 Contents 读写，然后到发布页的「GitHub 设置」里换上。
+
+**发布页打不开**
+`xxx.vercel.app` 的地址在国内经常被拦。绑定自己的域名后用 `你的域名/publish`；在那之前可以先在电脑上打开。
 
 **视频打不开、很卡**
-视频是从家里的 NAS 直接播放的：需要 NAS 开机、外网能访问到它，并且家里宽带上行速度够（一般 30–100 Mbps，看 1080p 没问题）。NAS 关机时文章和照片不受影响。
+仓库里的视频由 Vercel 的 CDN 提供，国内能看但速度一般；`nas://` 的视频是从家里的 NAS 直接播放的，需要 NAS 开机、外网能访问到它，并且家里宽带上行速度够（一般 30–100 Mbps，看 1080p 没问题）。NAS 关机时文章和照片不受影响。
 
 **仓库会不会越来越大**
-仓库里只放缩小后的网页用图（每张约 0.1–0.5 MB），原图和视频都在 NAS。1000 张照片大约几百 MB，够用很多年。
+仓库里只有缩小后的网页用图（发布页上传的每张约 0.1–0.5 MB），原图在 NAS 的备份里。1000 张照片大约几百 MB，够用很多年；占空间的主要是视频，大视频别往仓库里放。
 
 **首页大图是哪一篇**
 标了 `featured: true` 的最新一篇；都没标就取最新一篇有封面的。

@@ -19,6 +19,16 @@ export const siteConfig = {
    * 没填时这类地址会显示“NAS 未配置”的占位，不影响其它内容。
    */
   nas: "" as string,
+  /**
+   * 代码仓库（GitHub 的 owner/repo）和分支。手机发布页（/publish）默认发到这里，页面的设置里也能改。
+   */
+  github: { repo: "wqdhw/blog", branch: "main" },
+  /**
+   * 发布页（/publish）的管理密码，在电脑上运行 npm run password 设置。
+   * 这里存的是随机盐和密码的校验值（不是密码本身）；两项都留空表示不设密码。
+   * 仓库是公开的，所以密码本身要至少 8 位、别和用在别处的密码相同。
+   */
+  publish: { passwordSalt: "", passwordHash: "" },
   /** 首页 / 文章列表每页几篇 */
   postsPerPage: 8,
   /** 照片墙每页几篇 */

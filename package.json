@@ -10,6 +10,7 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "password": "node scripts/publish-password.mjs",
     "publish": "tsx tools/publisher/src/cli.ts"
   },
   "dependencies": {

@@ -1,0 +1,28 @@
+/**
+ * 发布页生成的文章文件（index.md）。格式和手写的图集一致，见 README「发一组照片」。
+ */
+
+export type PostMedia = { file: string; poster?: string | null; caption?: string | null };
+
+/** 标签输入框的内容（逗号分隔）→ 标签列表 */
+export function parseTags(input: string): string[] {
+  return [...new Set(input.split(/[,，]/).map((s) => s.trim()).filter(Boolean))];
+}
+
+/** 字符串用 JSON 的双引号写法，正好是合法的 YAML，省去转义烦恼。 */
+const q = (s: string) => JSON.stringify(s);
+
+export function buildPost(post: { title: string; date: string; tags: string[]; summary?: string | null; media: PostMedia[] }): string {
+  const lines = [
+    "---",
+    `title: ${q(post.title)}`,
+    `date: ${post.date}`,
+    `tags: [${post.tags.map(q).join(", ")}]`,
+    post.summary ? `summary: ${q(post.summary)}` : null,
+    "media:",
+    ...post.media.flatMap((m) => [`  - file: ${q(m.file)}`, m.poster ? `    poster: ${q(m.poster)}` : null, m.caption ? `    caption: ${q(m.caption)}` : null]),
+    "---",
+    "",
+  ];
+  return lines.filter((l) => l !== null).join("\n");
+}
