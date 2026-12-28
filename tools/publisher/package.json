@@ -1,0 +1,17 @@
+{
+  "name": "blog-publisher",
+  "version": "0.1.0",
+  "private": true,
+  "description": "博客发布助手：把 NAS 上「待发布」文件夹里的相册发布到博客",
+  "scripts": {
+    "build": "tsc -p .",
+    "start": "node dist/cli.js start"
+  },
+  "dependencies": {
+    "sharp": "^0.35.6"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "typescript": "^5"
+  }
+}

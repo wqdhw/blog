@@ -20,8 +20,14 @@
 # production
 /build
 
-# 本地开发模式下上传的照片（STORAGE_DRIVER=local）
-/public/uploads/
+# 构建时自动生成的网页用图（缩略图、展示图），原图在 content/ 里
+/public/media/
+
+# 本地的发布助手数据（记录哪些相册已发布）
+/tools/publisher/data/
+# 发布助手单独编译时的产物
+/tools/publisher/node_modules/
+/tools/publisher/dist/
 
 # misc
 .DS_Store
@@ -33,11 +39,8 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+# env files（can opt-in for committing if needed）
 .env*
-!.env.example
-
-# vercel
 .vercel
 
 # typescript

@@ -1,0 +1,14 @@
+# 在 NAS 上启动：cd 到这个目录，先复制 publisher.env.example 为 publisher.env 并填好，然后
+#   docker compose up -d --build
+services:
+  publisher:
+    build: .
+    container_name: blog-publisher
+    restart: unless-stopped
+    env_file: publisher.env
+    ports:
+      # 对外提供原图和视频的端口；公网访问通过路由器端口映射或内网穿透指到它
+      - "8080:8080"
+    volumes:
+      # 把这个目录换成 NAS 上的共享文件夹，里面有 inbox（待发布）、done（已发布）、public（对外）
+      - ${BLOG_DATA:-./data}:/data

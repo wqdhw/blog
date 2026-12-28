@@ -1,136 +1,142 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { cache } from "react";
 import { notFound } from "next/navigation";
-import { Gallery, type GalleryImage } from "@/components/site/gallery";
-import { LoadNotice } from "@/components/site/load-notice";
+import { Breadcrumb } from "@/components/site/breadcrumb";
+import { Gallery } from "@/components/site/gallery";
 import { MarkdownView } from "@/lib/markdown";
-import { toMediaView } from "@/lib/media";
+import { PageShell } from "@/components/site/page-shell";
+import { Display } from "@/components/site/pic";
+import { PostMeta } from "@/components/site/article-list";
+import { TagPills } from "@/components/site/tag-pills";
+import { VideoPlayer } from "@/components/site/video-player";
+import { getPost, postHref, postParams } from "@/lib/content";
 import { decodeRouteParam } from "@/lib/pagination";
-import { formatDate, readingTime } from "@/lib/format";
-import { getPostBySlug } from "@/lib/posts";
-import { safeCall } from "@/lib/safe";
-import { TagChips } from "@/components/site/tag-chips";
-import { SmartImage } from "@/components/site/smart-image";
+import { formatDate } from "@/lib/format";
+import type { Post } from "@/lib/content-types";
 
-export const revalidate = 300;
+// 全部文章在构建时生成静态页面；没列出的地址直接 404
+export const dynamicParams = false;
+
+export async function generateStaticParams() {
+  return postParams();
+}
 
 type Props = { params: Promise<{ slug: string }> };
 
-// React cache：让 generateMetadata 和页面主体在同一次渲染里只查一次库。
-const loadPost = cache(async (slug: string) => safeCall(() => getPostBySlug(slug)));
+// React cache：让 generateMetadata 和页面主体在同一次渲染里只读一次内容
+const load = cache(async (slug: string) => getPost(slug));
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { slug } = await params;
-  const result = await loadPost(decodeRouteParam(slug));
-  if (!result.ok || !result.data || result.data.post.status !== "published") {
-    return { title: "未找到文章" };
-  }
-  const { post, cover } = result.data;
-  const url = `/posts/${encodeURIComponent(post.slug)}`;
+  const post = await load(decodeRouteParam((await params).slug));
+  if (!post) return {};
   return {
     title: post.title,
     description: post.summary ?? undefined,
-    alternates: { canonical: url },
+    alternates: { canonical: postHref(post.slug) },
     openGraph: {
       title: post.title,
       description: post.summary ?? undefined,
       type: "article",
-      publishedTime: post.publishedAt?.toISOString(),
-      images: cover ? [{ url: toMediaView(cover).displayUrl }] : undefined,
+      publishedTime: post.publishedAt.toISOString(),
+      images: post.cover?.thumbUrl
+        ? [{ url: post.cover.src, width: post.cover.width ?? undefined, height: post.cover.height ?? undefined }]
+        : undefined,
     },
   };
 }
 
 export default async function PostPage({ params }: Props) {
-  const { slug } = await params;
-  const result = await loadPost(decodeRouteParam(slug));
+  const post = await load(decodeRouteParam((await params).slug));
+  if (!post) notFound();
+  return post.kind === "album" ? <AlbumPost post={post} /> : <ArticlePost post={post} />;
+}
 
-  if (!result.ok) {
-    return (
-      <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
-        <LoadNotice message={result.message} />
-      </div>
-    );
-  }
-  const detail = result.data;
-  // 草稿不对外展示（后台预览能力以后再加）。
-  if (!detail || detail.post.status !== "published") notFound();
+const titleShadow = "[text-shadow:0_2px_24px_rgb(0_0_0/0.45)]";
 
-  const { post, cover, tags, images } = detail;
-  const coverView = cover ? toMediaView(cover) : null;
-  const gallery: GalleryImage[] = post.kind === "photo"
-    ? images.map((img) => {
-        const view = toMediaView(img.media);
-        return {
-          src: view.displayUrl,
-          thumbUrl: view.thumbUrl,
-          originalUrl: view.originalUrl,
-          width: view.width,
-          height: view.height,
-          blurDataUrl: view.blurDataUrl,
-          alt: img.media.alt ?? post.title,
-          caption: img.caption,
-        };
-      })
-    : [];
+/** 图集帖：整屏封面叠标题 → 视频 → 照片网格 → 正文。 */
+function AlbumPost({ post }: { post: Post }) {
+  // 第一项是视频时放在最上面直接播放，其余进网格
+  const lead = post.media[0]?.kind === "video" ? post.media[0] : null;
+  const rest = lead ? post.media.slice(1) : post.media;
 
   return (
-    <article className="mx-auto w-full max-w-3xl px-4 sm:px-6">
-      <header className="mb-8">
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-faint">
-          <Link href="/" className="hover:text-accent">
-            首页
-          </Link>
-          <span>/</span>
-          {post.kind === "photo" ? (
-            <Link href="/photos" className="hover:text-accent">
-              照片
-            </Link>
-          ) : (
-            <Link href="/page/1" className="hover:text-accent">
-              文章
-            </Link>
-          )}
+    <PageShell overlay={!!post.cover?.thumbUrl}>
+      {post.cover?.thumbUrl ? (
+        <section className="relative h-[56svh] min-h-[380px] overflow-hidden bg-ink text-white">
+          <Display item={post.cover} priority sizes="100vw" className="absolute inset-0 h-full w-full object-cover" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-black/10" />
+          <div className="absolute inset-x-0 bottom-0">
+            <div className="mx-auto w-full max-w-6xl px-5 pb-10 sm:px-8 sm:pb-14">
+              <Breadcrumb section="album" light />
+              <h1 className={`mt-3 font-serif text-3xl font-bold leading-tight tracking-tight sm:text-6xl ${titleShadow}`}>
+                {post.title}
+              </h1>
+              {post.summary && <p className="mt-3 line-clamp-2 max-w-2xl text-white/85">{post.summary}</p>}
+              <PostMeta post={post} className="mt-4 text-white/75" tagLimit={99} />
+            </div>
+          </div>
+        </section>
+      ) : (
+        <div className="mx-auto w-full max-w-6xl px-5 pt-10 sm:px-8 sm:pt-16">
+          <Breadcrumb section="album" />
+          <h1 className="mt-3 font-serif text-4xl font-bold leading-tight tracking-tight sm:text-5xl">{post.title}</h1>
+          <PostMeta post={post} className="mt-4" tagLimit={99} />
         </div>
-        <h1 className="text-3xl font-bold leading-tight tracking-tight sm:text-4xl">{post.title}</h1>
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted">
-          {post.publishedAt && <time dateTime={post.publishedAt.toISOString()}>{formatDate(post.publishedAt)}</time>}
-          {post.kind === "article" && post.content && <span>约 {readingTime(post.content)} 分钟</span>}
-          {post.kind === "photo" && images.length > 0 && <span>{images.length} 张</span>}
-        </div>
-        {tags.length > 0 && (
-          <div className="mt-4">
-            <TagChips tags={tags} size="md" />
+      )}
+
+      <div className="mx-auto w-full max-w-6xl px-5 py-10 sm:px-8 sm:py-14">
+        {lead && <VideoPlayer item={lead} />}
+        {rest.length > 0 && (
+          <div className={lead ? "mt-4 sm:mt-6" : undefined}>
+            <Gallery items={rest} />
           </div>
         )}
-      </header>
+        {post.body.trim() && (
+          <div className="mx-auto mt-14 max-w-3xl">
+            <MarkdownView content={post.body} imageBase={post.mediaBase} />
+          </div>
+        )}
+        {post.tags.length > 0 && (
+          <div className="mx-auto mt-14 flex max-w-3xl flex-wrap items-center gap-3 border-t border-border pt-8 text-sm text-muted">
+            <span>标签</span>
+            <TagPills tags={post.tags} size="md" />
+          </div>
+        )}
+      </div>
+    </PageShell>
+  );
+}
 
-      {post.kind === "article" && coverView && (
-        <SmartImage
-          src={coverView.displayUrl}
-          alt={coverView.alt ?? post.title}
-          width={coverView.width}
-          height={coverView.height}
-          blurDataUrl={coverView.blurDataUrl}
-          priority
-          className="mb-8 aspect-[16/9] w-full rounded-2xl object-cover"
-        />
-      )}
+/** 文字文章：居中标题 + 封面 + 正文。 */
+function ArticlePost({ post }: { post: Post }) {
+  return (
+    <PageShell>
+      <article className="mx-auto w-full max-w-3xl px-5 pt-10 sm:px-8 sm:pt-16">
+        <Breadcrumb section="article" />
+        <h1 className="mt-4 font-serif text-4xl font-bold leading-tight tracking-tight sm:text-5xl">{post.title}</h1>
+        {post.summary && <p className="mt-4 text-lg leading-relaxed text-muted">{post.summary}</p>}
+        <PostMeta post={post} body={post.body} className="mt-5" tagLimit={99} />
 
-      {post.kind === "photo" && gallery.length > 0 && (
-        <div className="mb-8">
-          <Gallery images={gallery} />
+        {post.cover?.thumbUrl && (
+          <div className="mt-8 aspect-[16/9] overflow-hidden rounded-3xl bg-border/40 sm:aspect-[2/1]">
+            <Display item={post.cover} priority sizes="(min-width: 768px) 768px, 100vw" className="h-full w-full object-cover" />
+          </div>
+        )}
+
+        <div className="mt-10">
+          <MarkdownView content={post.body} imageBase={post.mediaBase} />
         </div>
-      )}
 
-      {post.content && <MarkdownView content={post.content} />}
-
-      {tags.length > 0 && (
-        <footer className="mt-12 border-t border-border pt-6">
-          <TagChips tags={tags} size="md" />
-        </footer>
-      )}
-    </article>
+        {post.tags.length > 0 && (
+          <div className="mt-14 flex flex-wrap items-center gap-3 border-t border-border pt-8 text-sm text-muted">
+            <span>标签</span>
+            <TagPills tags={post.tags} size="md" />
+          </div>
+        )}
+        <p className="mt-10 text-sm text-faint">
+          发布于 <time dateTime={post.publishedAt.toISOString()}>{formatDate(post.publishedAt)}</time>
+        </p>
+      </article>
+    </PageShell>
   );
 }

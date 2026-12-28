@@ -1,26 +1,27 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Container } from "@/components/site/container";
-import { PostListPage } from "@/components/site/post-list-page";
+import { PageShell } from "@/components/site/page-shell";
+import { Listing } from "@/components/site/listing";
+import { listPosts, pageParams } from "@/lib/content";
 import { parsePage } from "@/lib/pagination";
-import { listPublishedPosts } from "@/lib/posts";
-import { safeCall } from "@/lib/safe";
-import { site } from "@/lib/site";
+import { siteConfig } from "@/site.config";
 
-export const revalidate = 300;
+// 第 1 页是 /photos 本身，这里只生成第 2 页起
+export const dynamicParams = false;
+export const metadata: Metadata = { title: "照片与视频" };
 
-type Props = { params: Promise<{ page: string }> };
+export async function generateStaticParams() {
+  const { totalPages } = await listPosts({ kind: "album", perPage: siteConfig.photosPerPage });
+  return pageParams(totalPages);
+}
 
-export default async function PhotosPaginatedPage({ params }: Props) {
+export default async function PhotosPaginatedPage({ params }: { params: Promise<{ page: string }> }) {
   const page = parsePage((await params).page);
-  const result = await safeCall(() =>
-    listPublishedPosts({ kind: "photo", page, perPage: site.photosPerPage }),
-  );
-  if (result.ok && result.data.totalPages > 0 && page > result.data.totalPages) notFound();
-
+  const result = await listPosts({ kind: "album", page, perPage: siteConfig.photosPerPage });
+  if (result.total > 0 && page > result.totalPages) notFound();
   return (
-    <Container>
-      <h1 className="mb-8 text-2xl font-bold tracking-tight">照片</h1>
-      <PostListPage result={result} page={page} basePath="/photos" mode="tiles" />
-    </Container>
+    <PageShell>
+      <Listing mode="photos" result={result} page={page} />
+    </PageShell>
   );
 }

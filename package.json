@@ -4,20 +4,17 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "predev": "tsx scripts/build-content.ts",
     "build": "next build",
+    "prebuild": "tsx scripts/build-content.ts",
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx scripts/migrate.ts",
-    "db:seed": "tsx scripts/seed.ts",
-    "db:studio": "drizzle-kit studio",
-    "auth:secret": "tsx scripts/gen-secret.ts"
+    "publish": "tsx tools/publisher/src/cli.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1197.0",
-    "@neondatabase/serverless": "^1.2.2",
-    "drizzle-orm": "^0.45.4",
+    "@fontsource-variable/caveat": "^6.0.1",
+    "@fontsource-variable/noto-serif-sc": "^6.0.0",
     "highlight.js": "^11.13.0",
     "next": "16.5.3",
     "react": "19.3.1",
@@ -26,15 +23,13 @@
     "rehype-highlight": "^7.0.2",
     "remark-gfm": "^4.0.1",
     "sharp": "^0.35.6",
-    "zod": "^4.6.7"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "dotenv": "^18.0.10",
-    "drizzle-kit": "^0.31.11",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "tailwindcss": "4.3.3",

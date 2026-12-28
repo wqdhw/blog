@@ -1,34 +1,35 @@
 import type { Metadata } from "next";
-import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { PageShell } from "@/components/site/page-shell";
+import { EmptyState } from "@/components/site/list-page";
+import { Stats } from "@/components/site/stats";
 import { MarkdownView } from "@/lib/markdown";
+import { getAbout, getStats } from "@/lib/content";
+import { siteConfig } from "@/site.config";
 
-export const revalidate = 3600;
 export const metadata: Metadata = { title: "关于" };
 
-const FALLBACK = `
-## 关于我
-
-这里的内容在 \`src/content/about.md\` 里编辑，支持 Markdown。
-
-写写你是谁、这个博客用来记录什么、怎么联系你。
-`;
-
-async function readAbout(): Promise<string> {
-  try {
-    const text = await readFile(path.join(process.cwd(), "src", "content", "about.md"), "utf8");
-    return text.trim() ? text : FALLBACK;
-  } catch {
-    return FALLBACK;
-  }
-}
-
 export default async function AboutPage() {
-  const content = await readAbout();
+  const [about, stats] = await Promise.all([getAbout(), getStats()]);
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 sm:px-6">
-      <h1 className="mb-8 text-3xl font-bold tracking-tight">关于</h1>
-      <MarkdownView content={content} />
-    </div>
+    <PageShell>
+      <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
+        <div className="grid gap-12 md:grid-cols-2 md:gap-16">
+          <div>
+            <div className="font-script text-3xl text-accent">about</div>
+            <h1 className="mt-1 font-serif text-4xl font-bold tracking-tight sm:text-6xl">{siteConfig.title}</h1>
+            <p className="mt-4 font-serif text-xl font-semibold text-muted sm:text-2xl">{siteConfig.description}</p>
+          </div>
+          <Stats stats={stats} className="md:grid-cols-2" />
+        </div>
+
+        <div className="mx-auto mt-16 max-w-3xl sm:mt-20">
+          {about ? (
+            <MarkdownView content={about} />
+          ) : (
+            <EmptyState>关于页的内容在 content/about.md 里编辑，支持 Markdown。</EmptyState>
+          )}
+        </div>
+      </section>
+    </PageShell>
   );
 }

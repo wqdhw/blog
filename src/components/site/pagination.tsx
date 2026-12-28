@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { cn } from "@/lib/cn";
 
 type Props = {
   page: number;
   totalPages: number;
-  /** 第一页的地址，如 "/"、"/photos"、"/tags/next-js"；第 n 页为 `${basePath}/page/${n}` */
+  /** 第一页的地址，如 "/posts"、"/photos"、"/tags/next-js"；第 n 页为 `${basePath}/page/${n}` */
   basePath: string;
 };
 
@@ -29,21 +30,22 @@ function pageWindow(current: number, total: number, span = 5): (number | "gap")[
 }
 
 const linkClass =
-  "inline-flex h-9 min-w-9 items-center justify-center rounded-lg px-2 text-sm transition hover:bg-border/60";
-const activeClass = `${linkClass} bg-foreground text-background hover:bg-foreground`;
-const disabledClass = `${linkClass} text-faint/50 pointer-events-none`;
+  "inline-flex h-11 min-w-11 items-center justify-center rounded-full px-4 text-sm transition hover:bg-foreground/5";
+const activeClass = "inline-flex h-11 min-w-11 items-center justify-center rounded-full bg-foreground px-4 text-sm font-semibold text-background";
+const disabledClass = "inline-flex h-11 items-center justify-center rounded-full px-4 text-sm text-faint/50";
 
+/** 胶囊样式的分页；手机上点击区域足够大。 */
 export function Pagination({ page, totalPages, basePath }: Props) {
   if (totalPages <= 1) return null;
 
   return (
-    <nav aria-label="分页" className="mt-10 flex items-center justify-center gap-1 text-muted">
+    <nav aria-label="分页" className="mt-12 flex flex-wrap items-center justify-center gap-1.5 text-muted">
       <Link
         href={hrefFor(basePath, page - 1)}
         className={page <= 1 ? disabledClass : linkClass}
         aria-disabled={page <= 1}
       >
-        ‹ 上一页
+        上一页
       </Link>
       {pageWindow(page, totalPages).map((n, i) =>
         n === "gap" ? (
@@ -54,7 +56,7 @@ export function Pagination({ page, totalPages, basePath }: Props) {
           <Link
             key={n}
             href={hrefFor(basePath, n)}
-            className={n === page ? activeClass : linkClass}
+            className={cn(n === page ? activeClass : linkClass)}
             aria-current={n === page ? "page" : undefined}
           >
             {n}
@@ -66,7 +68,7 @@ export function Pagination({ page, totalPages, basePath }: Props) {
         className={page >= totalPages ? disabledClass : linkClass}
         aria-disabled={page >= totalPages}
       >
-        下一页 ›
+        下一页
       </Link>
     </nav>
   );

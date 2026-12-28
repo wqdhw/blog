@@ -1,40 +1,34 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Container } from "@/components/site/container";
-import { LoadNotice } from "@/components/site/load-notice";
-import { listTagsWithCount } from "@/lib/posts";
-import { safeCall } from "@/lib/safe";
+import { PageShell } from "@/components/site/page-shell";
+import { ListPage, EmptyState } from "@/components/site/list-page";
+import { getTags, tagHref } from "@/lib/content";
 
-export const revalidate = 300;
 export const metadata: Metadata = { title: "标签" };
 
 export default async function TagsPage() {
-  const result = await safeCall(() => listTagsWithCount());
-
+  const tags = await getTags();
   return (
-    <Container>
-      <h1 className="mb-8 text-2xl font-bold tracking-tight">标签</h1>
-      {!result.ok ? (
-        <LoadNotice message={result.message} />
-      ) : result.data.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-border p-10 text-center text-muted">
-          还没有标签。
-        </div>
-      ) : (
-        <ul className="flex flex-wrap gap-3">
-          {result.data.map(({ tag, total }) => (
-            <li key={tag.id}>
-              <Link
-                href={`/tags/${encodeURIComponent(tag.slug)}`}
-                className="inline-flex items-baseline gap-1.5 rounded-full border border-border px-4 py-1.5 transition hover:border-accent hover:text-accent"
-              >
-                {tag.name}
-                <span className="text-xs text-faint">{total}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Container>
+    <PageShell>
+      <ListPage title="标签" subtitle="按主题浏览全部内容">
+        {tags.length === 0 ? (
+          <EmptyState>还没有标签。在文章的开头信息里写 tags: [标签名] 就会出现在这里。</EmptyState>
+        ) : (
+          <ul className="flex flex-wrap gap-3">
+            {tags.map(({ tag, total }) => (
+              <li key={tag.slug}>
+                <Link
+                  href={tagHref(tag.slug)}
+                  className="inline-flex h-12 items-baseline gap-2 rounded-full border border-border px-5 text-base transition hover:border-foreground"
+                >
+                  {tag.name}
+                  <span className="text-sm text-faint">{total}</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </ListPage>
+    </PageShell>
   );
 }
