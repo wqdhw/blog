@@ -353,7 +353,7 @@ export function PublishApp() {
         if (controller.signal.aborted) throw new Error("已取消");
         if (media.length === 0) throw new Error("没有能发布的照片或视频，看看下面每项旁边的原因");
 
-        setPhase({ status: "running", done: items.length, total: items.length, label: "正在提交到 GitHub…" });
+        setPhase({ status: "running", done: items.length, total: items.length, label: "正在提交…" });
         const indexMd = buildPost({
           title: name,
           date,
@@ -362,7 +362,23 @@ export function PublishApp() {
           media,
           location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
         });
-        const result = await publishViaRelay({ title: name, indexMd, files, uploadId }, settings.password, controller.signal);
+        const result = await publishViaRelay(
+          {
+            title: name,
+            date,
+            tags: parseTags(tags),
+            summary: summary.trim(),
+            kind: "album",
+            location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
+            media: media.map((m) => ({ kind: "image" as const, file: m.file, caption: m.caption })),
+            steps: [],
+            indexMd,
+            files,
+            uploadId,
+          },
+          settings.password,
+          controller.signal,
+        );
         setPhase({
           status: "done",
           title: name,
@@ -390,7 +406,7 @@ export function PublishApp() {
           }
           stepMeta.push({ text: s.text.trim(), photo });
         }
-        setPhase({ status: "running", done: ordered.length, total: ordered.length, label: "正在提交到 GitHub…" });
+        setPhase({ status: "running", done: ordered.length, total: ordered.length, label: "正在提交…" });
         const indexMd = buildPost({
           title: name,
           date,
@@ -399,7 +415,23 @@ export function PublishApp() {
           kind: "recipe",
           steps: stepMeta,
         });
-        const result = await publishViaRelay({ title: name, indexMd, files, uploadId }, settings.password, controller.signal);
+        const result = await publishViaRelay(
+          {
+            title: name,
+            date,
+            tags: parseTags(tags),
+            summary: summary.trim(),
+            kind: "recipe",
+            location: null,
+            media: [],
+            steps: stepMeta.map((s) => ({ text: s.text, photo: s.photo })),
+            indexMd,
+            files,
+            uploadId,
+          },
+          settings.password,
+          controller.signal,
+        );
         setPhase({
           status: "done",
           title: name,
