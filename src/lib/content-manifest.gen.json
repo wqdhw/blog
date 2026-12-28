@@ -1,0 +1,47 @@
+{
+  "hello-world/cover.jpg": {
+    "originalUrl": "/media/hello-world/cover.jpg",
+    "displayUrl": "/media/hello-world/cover-display.webp",
+    "thumbUrl": "/media/hello-world/cover-thumb.webp",
+    "smallUrl": "/media/hello-world/cover-small.webp",
+    "width": 2400,
+    "height": 1600,
+    "blurDataUrl": "data:image/webp;base64,UklGRmoAAABXRUJQVlA4IF4AAACQAwCdASogABUAPxF6tVOsJ6UiqAqpgCIJaACxG6ABVOgPUI10AP64xqvz4GGWA+r9D9k1tY7xXjGs/fvcoNqEqETmNcIsnUkVmzIduGVIpL4Q3T1PQg9lmCJOAAAA"
+  },
+  "sample-photos/01.jpg": {
+    "originalUrl": "/media/sample-photos/01.jpg",
+    "displayUrl": "/media/sample-photos/01-display.webp",
+    "thumbUrl": "/media/sample-photos/01-thumb.webp",
+    "smallUrl": "/media/sample-photos/01-small.webp",
+    "width": 2400,
+    "height": 1600,
+    "blurDataUrl": "data:image/webp;base64,UklGRnYAAABXRUJQVlA4IGoAAACwBACdASogABUAPxFur1CsJiQisBgMAYAiCWIAnTLevgAU1oj0mOukwoKRyD9gAP6OjDEvC1ymfxvSm0n/fkbvSkglsd/gDcNJomsbP8htn0vGF75ksCwHu9ToyfGKQzf1CiizTDi8MQAA"
+  },
+  "sample-photos/02.jpg": {
+    "originalUrl": "/media/sample-photos/02.jpg",
+    "displayUrl": "/media/sample-photos/02-display.webp",
+    "thumbUrl": "/media/sample-photos/02-thumb.webp",
+    "smallUrl": "/media/sample-photos/02-small.webp",
+    "width": 2400,
+    "height": 1600,
+    "blurDataUrl": "data:image/webp;base64,UklGRmgAAABXRUJQVlA4IFwAAABQBACdASogABUAPxF6tFQsJ6SjKAqpgCIJZACdMoR86Cqlw3evuEYuTlWAAP7PmLssp7LjQ0X3ZarzggWKLlP8+iKe7x9TOR9NKHDlHQtRDqyBx5jwd0Jm6AAAAA=="
+  },
+  "sample-photos/03.jpg": {
+    "originalUrl": "/media/sample-photos/03.jpg",
+    "displayUrl": "/media/sample-photos/03-display.webp",
+    "thumbUrl": "/media/sample-photos/03-thumb.webp",
+    "smallUrl": "/media/sample-photos/03-small.webp",
+    "width": 2400,
+    "height": 1600,
+    "blurDataUrl": "data:image/webp;base64,UklGRlgAAABXRUJQVlA4IEwAAADQAwCdASogABUAPxF2rlAwp6QisBgMAhAiCWgAnTLLvgAaMXRq26AA/qkyAbjgSsdjy2KxlfRUwkoZ+mGaOu+VYMvoPe7g8EWmJSAA"
+  },
+  "sample-video/poster.jpg": {
+    "originalUrl": "/media/sample-video/poster.jpg",
+    "displayUrl": "/media/sample-video/poster-display.webp",
+    "thumbUrl": "/media/sample-video/poster-thumb.webp",
+    "smallUrl": "/media/sample-video/poster-small.webp",
+    "width": 854,
+    "height": 480,
+    "blurDataUrl": "data:image/webp;base64,UklGRmYAAABXRUJQVlA4IFoAAAAwBACdASogABIAPxFyr1AwpqQtsAgCECIJZACdM5M+AED/gOuXYa4ifIAA/khO1ua9onr+4NsK3vD8rEU7pv7z89WpwVjOhma+MyEzOJSDh26gzt2XBY8AAAA="
+  }
+}
