@@ -80,6 +80,20 @@ export async function verifyPassword(password: string): Promise<void> {
   if (!res.ok) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
 }
 
+/** 按 slug 删除一篇已发布的文章（文章 JSON 和全部照片/视频一并删除）。 */
+export async function deletePublishedPost(
+  slug: string,
+  password: string,
+): Promise<void> {
+  const res = await fetch("/api/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password, delete: true, slug }),
+  });
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
+}
+
 /** 把一个大文件分块经中转写进对象存储，返回提交时需要的分块数量。 */
 export async function uploadChunksToRelay(
   password: string,
