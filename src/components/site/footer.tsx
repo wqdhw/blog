@@ -9,6 +9,7 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: "首页", href: "/" },
       { label: "文章", href: "/posts" },
       { label: "照片与视频", href: "/photos" },
+      { label: "五星食堂", href: "/canteen" },
       { label: "标签", href: "/tags" },
     ],
   },

@@ -14,7 +14,7 @@ import {
   type GithubTarget,
 } from "@/lib/github-commit";
 import { fallbackSlug, slugify } from "@/lib/slug";
-import { buildPost, parseTags, type PostMedia } from "@/lib/publish-post";
+import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
@@ -32,6 +32,9 @@ type Item = {
   /** 跳过的原因 */
   note?: string;
 };
+
+/** 食谱的一步：做法说明 + 可选的步骤照片 */
+type Step = { id: string; text: string; photo: File | null; preview: string | null };
 
 type Phase =
   | { status: "idle" }
@@ -162,10 +165,16 @@ export function PublishApp() {
   /** 用户手动改过日期后，就不再用拍摄时间覆盖 */
   const dateTouched = useRef(false);
   const [items, setItems] = useState<Item[]>([]);
+  /** 发布类型：照片/视频（图集）还是五星食堂的食谱 */
+  const [mode, setMode] = useState<"album" | "recipe">("album");
+  /** 食谱步骤 */
+  const [steps, setSteps] = useState<Step[]>([]);
   const [rejected, setRejected] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
 
   const picker = useRef<HTMLInputElement>(null);
+  const stepPicker = useRef<HTMLInputElement>(null);
+  const pickingStep = useRef<string | null>(null);
   const stopper = useRef<AbortController | null>(null);
   const running = phase.status === "running";
 
@@ -237,10 +246,60 @@ export function PublishApp() {
     setItems((prev) => prev.filter((x) => x.id !== item.id));
   }
 
+  function addStep() {
+    setSteps((prev) => [...prev, { id: uid(), text: "", photo: null, preview: null }]);
+  }
+
+  function updateStep(id: string, patch: Partial<Step>) {
+    setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+  }
+
+  function removeStep(step: Step) {
+    if (step.preview) URL.revokeObjectURL(step.preview);
+    setSteps((prev) => prev.filter((s) => s.id !== step.id));
+  }
+
+  function moveStep(id: string, dir: -1 | 1) {
+    setSteps((prev) => {
+      const i = prev.findIndex((s) => s.id === id);
+      const j = i + dir;
+      if (i < 0 || j < 0 || j >= prev.length) return prev;
+      const next = [...prev];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+  }
+
+  function pickStepPhoto(id: string) {
+    pickingStep.current = id;
+    stepPicker.current?.click();
+  }
+
+  function onStepPhoto(list: FileList | null) {
+    const file = list?.[0];
+    const id = pickingStep.current;
+    if (!file || !id || running) return;
+    const reason = uploadCheck(file);
+    if (reason) {
+      setRejected([`${file.name}（${reason}）`]);
+      return;
+    }
+    setRejected([]);
+    setSteps((prev) =>
+      prev.map((s) => {
+        if (s.id !== id) return s;
+        if (s.preview) URL.revokeObjectURL(s.preview);
+        return { ...s, photo: file, preview: URL.createObjectURL(file) };
+      }),
+    );
+  }
+
   /** 回到空白表单（令牌保留） */
   function reset() {
     for (const item of items) URL.revokeObjectURL(item.preview);
+    for (const s of steps) if (s.preview) URL.revokeObjectURL(s.preview);
     setItems([]);
+    setSteps([]);
     setTitle("");
     setTagsDraft(null);
     setSummary("");
@@ -262,13 +321,16 @@ export function PublishApp() {
 
   async function publish() {
     const name = title.trim();
-    if (!name || items.length === 0 || running) return;
+    if (!name || running) return;
     const current = target(settings.token);
 
     const controller = new AbortController();
     stopper.current = controller;
     saveSettings({ tags });
-    setPhase({ status: "running", done: 0, total: items.length, label: "准备中…" });
+    const totalSteps = mode === "recipe" ? steps.filter((s) => s.text.trim()).length : items.length;
+    setPhase({ status: "running", done: 0, total: totalSteps, label: "准备中…" });
+    const uploadLabel = (fs: CommitFile[]) =>
+      `正在上传到 GitHub（${fs.length} 个文件，共 ${mbOf(fs.reduce((n, f) => n + f.data.byteLength, 0))}）…`;
 
     try {
       // 标题变成网址；已经有同名文章就往后加序号
@@ -277,66 +339,94 @@ export function PublishApp() {
       for (let n = 2; await pathExists(current, `content/posts/${slug}`, controller.signal); n++) slug = `${base}-${n}`;
 
       const files: CommitFile[] = [];
-      const media: PostMedia[] = [];
       const skipped: string[] = [];
-      for (const [i, item] of items.entries()) {
-        if (controller.signal.aborted) throw new Error("已取消");
-        updateItem(item.id, { state: "working", note: undefined });
-        setPhase({ status: "running", done: i, total: items.length, label: `正在处理 ${item.file.name}` });
-        try {
-          const number = String(media.length + 1).padStart(2, "0");
-          if (item.kind === "image") {
-            // 原图直接上传：不缩放、不重编码
-            const image = keepOriginal(item.file);
-            const file = `${number}${image.ext}`;
-            files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await image.blob.arrayBuffer()) });
-            media.push({ file, caption: item.caption.trim() || null });
-          } else {
-            if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
-            const file = `${number}${extOf(item.file.name)}`;
-            files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await item.file.arrayBuffer()) });
-            let poster: string | null = null;
-            try {
-              const frame = await grabPoster(item.file);
-              poster = `${number}-poster.jpg`;
-              files.push({ path: `content/posts/${slug}/${poster}`, data: new Uint8Array(await frame.blob.arrayBuffer()) });
-            } catch {
-              // 抽不出封面帧也能发布，页面上显示占位
-            }
-            media.push({ file, poster, caption: item.caption.trim() || null });
-          }
-          updateItem(item.id, { state: "done" });
-        } catch (err) {
-          if (controller.signal.aborted) throw err;
-          const note = err instanceof Error ? err.message : String(err);
-          skipped.push(`${item.file.name}：${note}`);
-          updateItem(item.id, { state: "skipped", note });
-        }
-      }
-      if (controller.signal.aborted) throw new Error("已取消");
-      if (media.length === 0) throw new Error("没有能发布的照片或视频，看看下面每项旁边的原因");
 
-      const total = files.reduce((n, f) => n + f.data.byteLength, 0);
-      setPhase({
-        status: "running",
-        done: items.length,
-        total: items.length,
-        label: `正在上传到 GitHub（${files.length} 个文件，共 ${mbOf(total)}）…`,
-      });
-      files.push({
-        path: `content/posts/${slug}/index.md`,
-        data: new TextEncoder().encode(
-          buildPost({
-            title: name,
-            date,
-            tags: parseTags(tags),
-            summary: summary.trim(),
-            media,
-            location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
-          }),
-        ),
-      });
-      const commit = await commitFiles(current, files, `发布：${name}`, controller.signal);
+      if (mode === "album") {
+        const media: PostMedia[] = [];
+        for (const [i, item] of items.entries()) {
+          if (controller.signal.aborted) throw new Error("已取消");
+          updateItem(item.id, { state: "working", note: undefined });
+          setPhase({ status: "running", done: i, total: items.length, label: `正在处理 ${item.file.name}` });
+          try {
+            const number = String(media.length + 1).padStart(2, "0");
+            if (item.kind === "image") {
+              // 原图直接上传：不缩放、不重编码
+              const image = keepOriginal(item.file);
+              const file = `${number}${image.ext}`;
+              files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await image.blob.arrayBuffer()) });
+              media.push({ file, caption: item.caption.trim() || null });
+            } else {
+              if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
+              const file = `${number}${extOf(item.file.name)}`;
+              files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await item.file.arrayBuffer()) });
+              let poster: string | null = null;
+              try {
+                const frame = await grabPoster(item.file);
+                poster = `${number}-poster.jpg`;
+                files.push({ path: `content/posts/${slug}/${poster}`, data: new Uint8Array(await frame.blob.arrayBuffer()) });
+              } catch {
+                // 抽不出封面帧也能发布，页面上显示占位
+              }
+              media.push({ file, poster, caption: item.caption.trim() || null });
+            }
+            updateItem(item.id, { state: "done" });
+          } catch (err) {
+            if (controller.signal.aborted) throw err;
+            const note = err instanceof Error ? err.message : String(err);
+            skipped.push(`${item.file.name}：${note}`);
+            updateItem(item.id, { state: "skipped", note });
+          }
+        }
+        if (controller.signal.aborted) throw new Error("已取消");
+        if (media.length === 0) throw new Error("没有能发布的照片或视频，看看下面每项旁边的原因");
+
+        setPhase({ status: "running", done: items.length, total: items.length, label: uploadLabel(files) });
+        files.push({
+          path: `content/posts/${slug}/index.md`,
+          data: new TextEncoder().encode(
+            buildPost({
+              title: name,
+              date,
+              tags: parseTags(tags),
+              summary: summary.trim(),
+              media,
+              location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
+            }),
+          ),
+        });
+      } else {
+        // 食谱：步骤按顺序上传，每步的照片按步骤编号命名
+        const ordered = steps.filter((s) => s.text.trim());
+        if (ordered.length === 0) throw new Error("食谱至少要写一步做法");
+        const stepMeta: PostStep[] = [];
+        for (const [i, s] of ordered.entries()) {
+          if (controller.signal.aborted) throw new Error("已取消");
+          setPhase({ status: "running", done: i, total: ordered.length, label: `正在处理第 ${i + 1} 步` });
+          let photo: string | null = null;
+          if (s.photo) {
+            const image = keepOriginal(s.photo);
+            photo = `${String(i + 1).padStart(2, "0")}${image.ext}`;
+            files.push({ path: `content/posts/${slug}/${photo}`, data: new Uint8Array(await image.blob.arrayBuffer()) });
+          }
+          stepMeta.push({ text: s.text.trim(), photo });
+        }
+        setPhase({ status: "running", done: ordered.length, total: ordered.length, label: uploadLabel(files) });
+        files.push({
+          path: `content/posts/${slug}/index.md`,
+          data: new TextEncoder().encode(
+            buildPost({
+              title: name,
+              date,
+              tags: parseTags(tags),
+              summary: summary.trim(),
+              kind: "recipe",
+              steps: stepMeta,
+            }),
+          ),
+        });
+      }
+
+      const commit = await commitFiles(current, files, mode === "recipe" ? `发布食谱：${name}` : `发布：${name}`, controller.signal);
       setPhase({
         status: "done",
         title: name,
@@ -357,7 +447,10 @@ export function PublishApp() {
   }
 
   const percent = running ? Math.round((phase.done / phase.total) * 100) : 0;
-  const canPublish = title.trim().length > 0 && items.length > 0 && !running;
+  const canPublish =
+    title.trim().length > 0 &&
+    !running &&
+    (mode === "album" ? items.length > 0 : steps.some((s) => s.text.trim().length > 0));
 
   if (!settings.token) return <TokenSetup />;
 
@@ -406,6 +499,29 @@ export function PublishApp() {
       </div>
       <p className="mt-2 text-muted">选几张照片或一段视频，写个标题，一两分钟后就能在博客上看到。</p>
 
+      <div role="group" aria-label="发布类型" className="mt-6 flex flex-wrap gap-2">
+        {(
+          [
+            ["album", "照片 / 视频"],
+            ["recipe", "五星食堂 · 食谱"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            aria-pressed={mode === value}
+            disabled={running}
+            onClick={() => setMode(value)}
+            className={cn(
+              "min-h-10 rounded-full border px-4 text-sm font-medium transition disabled:opacity-50",
+              mode === value ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground hover:text-foreground",
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       <section className="mt-8 space-y-5">
         <div className={cn("grid gap-4 sm:grid-cols-[1fr_10rem]", running && "opacity-60")}>
           <Field label="标题">
@@ -449,6 +565,7 @@ export function PublishApp() {
           </Field>
         </div>
 
+        {mode === "album" && (
         <div className={cn("rounded-2xl border border-border p-4", running && "opacity-60")}>
           <Field
             label="地点（可不填）"
@@ -478,7 +595,12 @@ export function PublishApp() {
             </label>
           </div>
         </div>
+        )}
 
+        <input ref={picker} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
+        <input ref={stepPicker} type="file" accept="image/*" hidden onChange={(e) => onStepPhoto(e.target.files)} />
+
+        {mode === "album" ? (
         <div>
           <div className="flex items-center justify-between gap-4">
             <span className="text-sm font-medium text-muted">
@@ -490,7 +612,6 @@ export function PublishApp() {
               </button>
             )}
           </div>
-          <input ref={picker} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
           {rejected.length > 0 && (
             <p role="alert" className="mt-3 text-sm text-accent">
               没有加入：{rejected.join("；")}。支持 jpg / png / webp / gif 图片和 mp4 / mov / webm 视频。
@@ -559,6 +680,97 @@ export function PublishApp() {
             </ul>
           )}
         </div>
+        ) : (
+        <div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-sm font-medium text-muted">
+              做法步骤{steps.length > 0 && <span className="ml-2 text-faint">{steps.length} 步</span>}
+            </span>
+            <button type="button" onClick={addStep} disabled={running} className={cn(SECONDARY, "min-h-10 px-4 text-sm")}>
+              添加一步
+            </button>
+          </div>
+          {steps.length === 0 ? (
+            <p className="mt-3 rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm leading-relaxed text-muted">
+              点「添加一步」，写下每一步的做法。
+              <br />
+              每一步可以配一张照片，成品照放第一步。
+            </p>
+          ) : (
+            <ol className="mt-3 space-y-4">
+              {steps.map((step, i) => (
+                <li key={step.id} className={cn("rounded-2xl border border-border p-4", !step.text.trim() && "border-accent")}>
+                  <div className="flex items-start gap-3">
+                    <span aria-hidden="true" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-soft font-serif text-sm font-bold text-accent">
+                      {i + 1}
+                    </span>
+                    <textarea
+                      aria-label={`第 ${i + 1} 步的做法`}
+                      rows={2}
+                      value={step.text}
+                      onChange={(e) => updateStep(step.id, { text: e.target.value })}
+                      placeholder="这一步怎么做"
+                      disabled={running}
+                      className="min-h-0 flex-1 resize-y rounded-xl border border-border bg-background px-3 py-2 text-base outline-none transition placeholder:text-faint focus:border-accent disabled:opacity-60"
+                    />
+                    <div className="flex shrink-0 flex-col gap-1">
+                      <button
+                        type="button"
+                        aria-label={`把第 ${i + 1} 步上移`}
+                        onClick={() => moveStep(step.id, -1)}
+                        disabled={running || i === 0}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-border hover:text-foreground disabled:opacity-30"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`把第 ${i + 1} 步下移`}
+                        onClick={() => moveStep(step.id, 1)}
+                        disabled={running || i === steps.length - 1}
+                        className="flex h-8 w-8 items-center justify-center rounded-lg text-muted transition hover:bg-border hover:text-foreground disabled:opacity-30"
+                      >
+                        ↓
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`删除第 ${i + 1} 步`}
+                      onClick={() => removeStep(step)}
+                      disabled={running}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-border hover:text-foreground disabled:opacity-40"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
+                    </button>
+                  </div>
+                  {step.preview && (
+                    <div className="mt-3 flex items-center gap-3">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={step.preview} alt="" className="h-20 w-28 rounded-xl object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => updateStep(step.id, { photo: null, preview: null })}
+                        disabled={running}
+                        className="text-sm text-muted transition hover:text-foreground"
+                      >
+                        移除照片
+                      </button>
+                    </div>
+                  )}
+                  <div className="mt-3 flex items-center gap-3">
+                    <button type="button" onClick={() => pickStepPhoto(step.id)} disabled={running} className={cn(SECONDARY, "min-h-9 px-3 text-xs")}>
+                      {step.photo ? "换一张照片" : "配一张照片"}
+                    </button>
+                    <span className="text-xs text-faint">可以不放图</span>
+                  </div>
+                </li>
+              ))}
+            </ol>
+          )}
+        </div>
+        )}
 
         {running && (
           <div role="status" aria-live="polite" className="rounded-2xl bg-accent-soft p-4">
@@ -598,9 +810,9 @@ export function PublishApp() {
           ) : (
             <>
               <button type="button" disabled={!canPublish} onClick={() => void publish()} className={PRIMARY}>
-                发布{items.length > 0 ? ` ${items.length} 项` : ""}
+                {mode === "recipe" ? "发布食谱" : items.length > 0 ? `发布 ${items.length} 项` : "发布"}
               </button>
-              {items.length > 0 && (
+              {(mode === "album" ? items.length > 0 : steps.length > 0) && (
                 <button type="button" onClick={reset} className="text-base text-muted transition hover:text-foreground">
                   清空
                 </button>

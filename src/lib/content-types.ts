@@ -29,9 +29,15 @@ export type MediaItem = {
   caption: string | null;
 };
 
-export type PostKind = "article" | "album";
+export type PostKind = "article" | "album" | "recipe";
 
 export type Tag = { name: string; slug: string };
+
+/** 食谱的一步：做法说明 + 可选的一张照片。 */
+export type RecipeStep = {
+  text: string;
+  photo: MediaItem | null;
+};
 
 export type Post = {
   slug: string;
@@ -51,6 +57,8 @@ export type Post = {
   locationDetail: boolean;
   /** 概览卡片显示地点 */
   locationOverview: boolean;
+  /** 食谱：按顺序的做法步骤（kind: recipe 时才有） */
+  steps: RecipeStep[];
   cover: MediaItem | null;
   /** 图集：照片和视频混排 */
   media: MediaItem[];

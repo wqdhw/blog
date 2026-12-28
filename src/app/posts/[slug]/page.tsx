@@ -48,7 +48,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function PostPage({ params }: Props) {
   const post = await load(decodeRouteParam((await params).slug));
   if (!post) notFound();
-  return post.kind === "album" ? <AlbumPost post={post} /> : <ArticlePost post={post} />;
+  return post.kind === "album" ? <AlbumPost post={post} /> : post.kind === "recipe" ? <RecipePost post={post} /> : <ArticlePost post={post} />;
 }
 
 const titleShadow = "[text-shadow:0_2px_24px_rgb(0_0_0/0.45)]";
@@ -103,6 +103,57 @@ function AlbumPost({ post }: { post: Post }) {
           </div>
         )}
       </div>
+    </PageShell>
+  );
+}
+
+/** 食谱：标题 → 简介 → 成品/步骤图 → 按顺序的步骤 → 正文。 */
+function RecipePost({ post }: { post: Post }) {
+  return (
+    <PageShell>
+      <article className="mx-auto w-full max-w-3xl px-5 pt-10 sm:px-8 sm:pt-16">
+        <Breadcrumb section="recipe" />
+        <h1 className="mt-4 font-serif text-4xl font-bold leading-tight tracking-tight sm:text-5xl">{post.title}</h1>
+        {post.summary && <p className="mt-4 text-lg leading-relaxed text-muted">{post.summary}</p>}
+        <PostMeta post={post} body={post.body} className="mt-5" tagLimit={99} />
+
+        {post.steps.length > 0 && (
+          <ol className="mt-12 space-y-10">
+            {post.steps.map((step, i) => (
+              <li key={i}>
+                <div className="flex items-baseline gap-3">
+                  <span aria-hidden="true" className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent-soft font-serif text-base font-bold text-accent">
+                    {i + 1}
+                  </span>
+                  <h2 className="font-serif text-xl font-bold leading-snug tracking-tight sm:text-2xl">{step.text}</h2>
+                </div>
+                {step.photo?.thumbUrl && (
+                  <div className="mt-4 overflow-hidden rounded-3xl bg-border/40">
+                    <Display
+                      item={step.photo}
+                      priority={i === 0}
+                      sizes="(min-width: 768px) 768px, 100vw"
+                      className="w-full object-cover"
+                    />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+
+        {post.body.trim() && <div className="mt-12"><MarkdownView content={post.body} imageBase={post.mediaBase} /></div>}
+
+        {post.tags.length > 0 && (
+          <div className="mt-14 flex flex-wrap items-center gap-3 border-t border-border pt-8 text-sm text-muted">
+            <span>标签</span>
+            <TagPills tags={post.tags} size="md" />
+          </div>
+        )}
+        <p className="mt-10 text-sm text-faint">
+          发布于 <time dateTime={post.publishedAt.toISOString()}>{formatDate(post.publishedAt)}</time>
+        </p>
+      </article>
     </PageShell>
   );
 }

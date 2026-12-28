@@ -10,6 +10,7 @@ const NAV = [
   { href: "/", label: "首页" },
   { href: "/posts", label: "文章" },
   { href: "/photos", label: "照片与视频" },
+  { href: "/canteen", label: "五星食堂" },
   { href: "/tags", label: "标签" },
   { href: "/about", label: "关于" },
 ];

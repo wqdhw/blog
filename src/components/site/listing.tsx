@@ -7,6 +7,7 @@ import type { PageResult, PostListItem } from "@/lib/content-types";
 const CONFIG = {
   posts: { title: "全部文章", subtitle: "学习笔记、想法和记录", basePath: "/posts", unit: "篇" },
   photos: { title: "照片与视频", subtitle: "点开看大图，手机上可以滑动", basePath: "/photos", unit: "组" },
+  canteen: { title: "五星食堂", subtitle: "家常菜谱，一步一步照着做", basePath: "/canteen", unit: "道" },
 } as const;
 
 /** 文章列表 / 照片墙共用的内容区：标题、网格或列表、分页。 */

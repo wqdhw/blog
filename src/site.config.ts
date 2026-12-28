@@ -27,6 +27,8 @@ export const siteConfig = {
   postsPerPage: 8,
   /** 照片墙每页几篇 */
   photosPerPage: 12,
+  /** 五星食堂每页几道 */
+  recipesPerPage: 9,
   /** 页脚“关于”一栏的外部链接 */
   links: [
     // { label: "GitHub", href: "https://github.com/your-name" },

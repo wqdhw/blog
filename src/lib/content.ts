@@ -21,6 +21,7 @@ import type {
   Post,
   PostKind,
   PostListItem,
+  RecipeStep,
   SiteStats,
   Tag,
   TagWithCount,
@@ -80,6 +81,8 @@ type RawFrontmatter = {
   location?: unknown;
   locationDetail?: unknown;
   locationOverview?: unknown;
+  /** 食谱步骤 */
+  steps?: unknown;
 };
 
 class ProblemList {
@@ -395,16 +398,23 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
   const summary = asString(raw.summary) ?? deriveSummary(body);
   const location = asString(raw.location);
 
-  // 图集：没写 media 就取文章夹里的全部图片和视频
+  const explicitKind = asString(raw.kind);
+  if (explicitKind !== null && explicitKind !== "article" && explicitKind !== "album" && explicitKind !== "recipe") {
+    ctx.problems.add(where, "kind 只能是 article（文章）、album（图集）或 recipe（食谱），不写会自动判断");
+  }
+
+  // 图集：没写 media 就取文章夹里的全部图片和视频；食谱用 steps，不写 media
   let rawMedia: RawMedia[] | null = null;
   const list = raw.media ?? raw.images;
   if (list !== undefined) {
-    if (!Array.isArray(list) || list.some((m) => !isRecord(m))) {
+    if (explicitKind === "recipe") {
+      ctx.problems.add(where, "食谱不需要写 media，做法和照片写在 steps 里");
+    } else if (!Array.isArray(list) || list.some((m) => !isRecord(m))) {
       ctx.problems.add(where, "media 需要是列表，每项写成 - file: 01.jpg");
     } else {
       rawMedia = list as RawMedia[];
     }
-  } else if (post.dir !== POSTS_DIR) {
+  } else if (post.dir !== POSTS_DIR && explicitKind !== "recipe") {
     const files = await listMediaFiles(post.dir, (name) => SKIP_FILES.has(name.toLowerCase()) || COVER_FILES.includes(name.toLowerCase()));
     rawMedia = files.map((file) => ({ file }));
   }
@@ -417,13 +427,47 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
     }
   }
 
-  const explicitKind = asString(raw.kind);
-  if (explicitKind !== null && explicitKind !== "article" && explicitKind !== "album") {
-    ctx.problems.add(where, "kind 只能是 article（文章）或 album（图集），不写会自动判断");
+  // 食谱步骤：按顺序的做法说明，每步可配一张照片
+  const steps: RecipeStep[] = [];
+  if (explicitKind === "recipe") {
+    const stepList = raw.steps;
+    if (!Array.isArray(stepList) || stepList.length === 0) {
+      ctx.problems.add(where, "kind: recipe 需要写 steps，每步是 - text: 做法说明（photo 可选）");
+    } else {
+      for (const [i, item] of stepList.entries()) {
+        const stepWhere = `${where} 的第 ${i + 1} 步`;
+        if (!isRecord(item)) {
+          ctx.problems.add(stepWhere, "需要写成 - text: 做法说明，photo: 照片文件名（可选）");
+          continue;
+        }
+        const text = asString(item.text);
+        if (!text) {
+          ctx.problems.add(stepWhere, "缺少 text（这一步的做法说明）");
+          continue;
+        }
+        const photoRef = asString(item.photo);
+        let photo: MediaItem | null = null;
+        if (photoRef) {
+          const abs = resolveInside(post.dir, photoRef);
+          if (!abs || !(await exists(abs))) {
+            ctx.problems.add(stepWhere, `找不到照片「${photoRef}」`);
+          } else {
+            photo = imageItem(await processedImage(abs, post, ctx), { caption: null, alt: `第 ${i + 1} 步`, original: null });
+          }
+        }
+        steps.push({ text, photo });
+      }
+    }
   }
-  const kind: PostKind = explicitKind === "article" || explicitKind === "album" ? explicitKind : media.length > 0 ? "album" : "article";
 
-  const cover = await loadCover(raw, post, title ?? post.slug, media, ctx);
+  const kind: PostKind =
+    explicitKind === "article" || explicitKind === "album" || explicitKind === "recipe"
+      ? explicitKind
+      : media.length > 0
+        ? "album"
+        : "article";
+
+  const cover = kind === "recipe" ? (steps.find((s) => s.photo)?.photo ?? null) : await loadCover(raw, post, title ?? post.slug, media, ctx);
 
   return {
     slug: post.slug,
@@ -438,9 +482,10 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
     location,
     locationDetail: asBool(raw.locationDetail) ?? true,
     locationOverview: asBool(raw.locationOverview) ?? false,
+    steps,
     cover,
     media,
-    photoCount: media.filter((m) => m.kind === "image").length,
+    photoCount: kind === "recipe" ? steps.filter((s) => s.photo).length : media.filter((m) => m.kind === "image").length,
     videoCount: media.filter((m) => m.kind === "video").length,
     mediaBase: `/media/${encodeURIComponent(post.slug)}`,
   };

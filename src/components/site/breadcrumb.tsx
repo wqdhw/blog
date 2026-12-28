@@ -5,6 +5,7 @@ import { cn } from "@/lib/cn";
 const SECTION: Record<PostKind, { href: string; label: string }> = {
   article: { href: "/posts", label: "文章" },
   album: { href: "/photos", label: "照片与视频" },
+  recipe: { href: "/canteen", label: "五星食堂" },
 };
 
 /** 首页 / 栏目 / 文章标题 的面包屑；light 版本叠在深色封面上。 */
