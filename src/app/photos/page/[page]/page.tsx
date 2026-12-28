@@ -7,7 +7,7 @@ import { parsePage } from "@/lib/pagination";
 import { siteConfig } from "@/site.config";
 
 // 第 1 页是 /photos 本身，这里只生成第 2 页起
-export const dynamicParams = false;
+// 发布的新内容运行时按需渲染（revalidate 后可访问），不再锁死构建时的网址列表
 export const metadata: Metadata = { title: "照片与视频" };
 
 export async function generateStaticParams() {

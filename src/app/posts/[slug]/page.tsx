@@ -15,7 +15,7 @@ import { formatDate } from "@/lib/format";
 import type { Post } from "@/lib/content-types";
 
 // 全部文章在构建时生成静态页面；没列出的地址直接 404
-export const dynamicParams = false;
+// 发布的新内容运行时按需渲染（revalidate 后可访问），不再锁死构建时的网址列表
 
 export async function generateStaticParams() {
   return postParams();
