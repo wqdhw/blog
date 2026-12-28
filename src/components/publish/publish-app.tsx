@@ -4,7 +4,7 @@ import { useId, useRef, useState, useSyncExternalStore, type FormEvent, type Rea
 import Link from "next/link";
 import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
-import { publishViaRelay, uploadBlobToStorage, verifyPassword, type RelayUploadedFile } from "@/lib/publish-api";
+import { bytesToBase64, INLINE_MAX, publishViaRelay, uploadChunksToRelay, verifyPassword, type RelayUploadedFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
@@ -318,17 +318,25 @@ export function PublishApp() {
               // 原图直接上传：不缩放、不重编码
               const image = keepOriginal(item.file);
               const file = `${number}${image.ext}`;
-              files.push({ name: file, blobUrl: await uploadBlobToStorage(settings.password, item.file, `publish/${uploadId}/${file}`, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) });
+              files.push(
+                item.file.size <= INLINE_MAX
+                  ? { name: file, data: bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) }
+                  : { name: file, chunks: await uploadChunksToRelay(settings.password, uploadId, item.file, file, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) },
+              );
               media.push({ file, caption: item.caption.trim() || null });
             } else {
               if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
               const file = `${number}${extOf(item.file.name)}`;
-              files.push({ name: file, blobUrl: await uploadBlobToStorage(settings.password, item.file, `publish/${uploadId}/${file}`, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) });
+              files.push(
+                item.file.size <= INLINE_MAX
+                  ? { name: file, data: bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) }
+                  : { name: file, chunks: await uploadChunksToRelay(settings.password, uploadId, item.file, file, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) },
+              );
               let poster: string | null = null;
               try {
                 const frame = await grabPoster(item.file);
                 poster = `${number}-poster.jpg`;
-                files.push({ name: poster, blobUrl: await uploadBlobToStorage(settings.password, frame.blob, `publish/${uploadId}/${poster}`, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) });
+                files.push({ name: poster, data: bytesToBase64(new Uint8Array(await frame.blob.arrayBuffer())) });
               } catch {
                 // 抽不出封面帧也能发布，页面上显示占位
               }
@@ -354,7 +362,7 @@ export function PublishApp() {
           media,
           location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
         });
-        const result = await publishViaRelay({ title: name, indexMd, files }, settings.password, controller.signal);
+        const result = await publishViaRelay({ title: name, indexMd, files, uploadId }, settings.password, controller.signal);
         setPhase({
           status: "done",
           title: name,
@@ -374,7 +382,11 @@ export function PublishApp() {
           if (s.photo) {
             const image = keepOriginal(s.photo);
             photo = `${String(i + 1).padStart(2, "0")}${image.ext}`;
-            files.push({ name: photo, blobUrl: await uploadBlobToStorage(settings.password, s.photo, `publish/${uploadId}/${photo}`, controller.signal, (label) => setPhase({ status: "running", done: i, total: ordered.length, label })) });
+            files.push(
+              s.photo.size <= INLINE_MAX
+                ? { name: photo, data: bytesToBase64(new Uint8Array(await s.photo.arrayBuffer())) }
+                : { name: photo, chunks: await uploadChunksToRelay(settings.password, uploadId, s.photo, photo, controller.signal, (label) => setPhase({ status: "running", done: i, total: ordered.length, label })) },
+            );
           }
           stepMeta.push({ text: s.text.trim(), photo });
         }
@@ -387,7 +399,7 @@ export function PublishApp() {
           kind: "recipe",
           steps: stepMeta,
         });
-        const result = await publishViaRelay({ title: name, indexMd, files }, settings.password, controller.signal);
+        const result = await publishViaRelay({ title: name, indexMd, files, uploadId }, settings.password, controller.signal);
         setPhase({
           status: "done",
           title: name,

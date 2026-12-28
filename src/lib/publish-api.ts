@@ -1,56 +1,40 @@
 /**
  * 发布页 → 中转接口的调用。
- * 大文件（原图）先直传到 Vercel 的对象存储（浏览器直传不受单请求体积限制），
- * 最后一次请求只带地点、说明文字和对象的地址，由服务器取回文件、提交到 GitHub。
+ * 小文件直接随提交请求发；大文件切成约 3 MB 的分块，逐块经
+ * /api/publish/chunk 写进 Vercel 的对象存储，最后的提交请求把分块拼装、
+ * 提交到 GitHub 并清理临时分块。所有请求都只连自己的域名，国内访问快。
  */
 
 export type RelayUploadedFile = {
   name: string;
-  /** 大文件直传后得到的对象地址 */
-  blobUrl: string;
+  /** 小文件：base64 */
+  data?: string;
+  /** 大文件：分块数量（配合 uploadId 到对象存储定位各分块） */
+  chunks?: number;
 };
 
 export type RelayResult = { slug: string; sha: string; repo: string };
 
-/** 检查发布密码是否和服务器上的一致（不发布任何内容）。 */
-export async function verifyPassword(password: string): Promise<void> {
-  const res = await fetch("/api/publish/multipart", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      type: "blob.generate-client-token",
-      payload: { pathname: `publish/verify-${Date.now()}.bin`, clientPayload: password },
-    }),
-  });
-  const data = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
-}
-
 /**
- * 把一个文件直传到对象存储，返回它的对象地址。
- * 密码放在 clientPayload 里由服务器在签发令牌时校验。
+ * 单个文件小于这个体积时直接随提交请求发；更大的切成约 3 MB 的分块，
+ * 逐块经 /api/publish/chunk 写进对象存储，最后由提交请求拼装。
+ * （平台对单请求约 4.5 MB 的限制决定了不能把大文件塞进一个请求。）
  */
-export async function uploadBlobToStorage(
-  password: string,
-  file: Blob,
-  pathname: string,
-  signal?: AbortSignal,
-  onProgress?: (label: string) => void,
-): Promise<string> {
-  const { upload } = await import("@vercel/blob/client");
-  const uploaded = await upload(pathname, file, {
-    access: "public",
-    handleUploadUrl: "/api/publish/multipart",
-    clientPayload: password,
-    multipart: true,
-    abortSignal: signal,
-    onUploadProgress: ({ loaded, total }) => onProgress?.(`正在上传「${pathname.split("/").pop()}」${Math.round((loaded / total) * 100)}%`),
-  });
-  return uploaded.url;
+export const INLINE_MAX = 1.8 * 1024 * 1024;
+const CHUNK_SIZE = 3 * 1024 * 1024;
+
+/** Uint8Array → base64（浏览器环境）。 */
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
 }
 
 export async function publishViaRelay(
-  payload: { title: string; indexMd: string; files: RelayUploadedFile[] },
+  payload: { title: string; indexMd: string; files: RelayUploadedFile[]; uploadId?: string },
   password: string,
   signal?: AbortSignal,
 ): Promise<RelayResult> {
@@ -71,4 +55,39 @@ export async function publishViaRelay(
     throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
   }
   return { slug: data.slug, sha: data.sha, repo: data.repo };
+}
+
+/** 检查发布密码是否和服务器上的一致（不发布任何内容）。 */
+export async function verifyPassword(password: string): Promise<void> {
+  const res = await fetch("/api/publish/chunk", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password, verify: true }),
+  });
+  const data = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
+}
+
+/** 把一个大文件分块经中转写进对象存储，返回提交时需要的分块数量。 */
+export async function uploadChunksToRelay(
+  password: string,
+  uploadId: string,
+  file: Blob,
+  name: string,
+  signal?: AbortSignal,
+  onProgress?: (label: string) => void,
+): Promise<number> {
+  const count = Math.ceil(file.size / CHUNK_SIZE);
+  for (let i = 0; i < count; i++) {
+    onProgress?.(`正在上传「${name}」第 ${i + 1}/${count} 块`);
+    const bytes = new Uint8Array(await file.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE).arrayBuffer());
+    const res = (await fetch("/api/publish/chunk", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password, uploadId, name, index: i, data: bytesToBase64(bytes) }),
+      signal,
+    }).then((r) => r.json().catch(() => null))) as { error?: string } | null;
+    if (!res || res.error) throw new Error(res?.error ?? `「${name}」第 ${i + 1} 块上传失败`);
+  }
+  return count;
 }

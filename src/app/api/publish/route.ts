@@ -15,7 +15,7 @@
  *
  * 本地联调可以用环境变量指向模拟接口：GITHUB_API_BASE=http://localhost:3999
  */
-import { del } from "@vercel/blob";
+import { del, list } from "@vercel/blob";
 import { siteConfig } from "@/site.config";
 import { fallbackSlug, slugify } from "@/lib/slug";
 
@@ -25,12 +25,13 @@ const API_BASE = process.env.GITHUB_API_BASE?.trim() || "https://api.github.com"
 const REPO = siteConfig.github.repo;
 const BRANCH = siteConfig.github.branch;
 
-type IncomingFile = { name?: unknown; blobUrl?: unknown; data?: unknown };
+type IncomingFile = { name?: unknown; blobUrl?: unknown; data?: unknown; chunks?: unknown };
 type Payload = {
   password?: unknown;
   title?: unknown;
   indexMd?: unknown;
   files?: unknown;
+  uploadId?: unknown;
   /** 只校验密码，不发布任何内容 */
   verify?: unknown;
 };
@@ -116,18 +117,35 @@ export async function POST(req: Request) {
       return json({ error: "服务器还没配置 GitHub 令牌（需要在 Vercel 设置 GITHUB_TOKEN 环境变量）" }, 500);
     }
 
-    // 4) 从对象存储取回直传的文件，转成 base64
+    // 4) 从对象存储取回分块上传的文件，拼装后转成 base64
     const blobToken = process.env.BLOB_READ_WRITE_TOKEN ?? "";
+    const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
     for (const f of files) {
-      const blobUrl = f.blobUrl as string;
+      const chunks = typeof f.chunks === "number" ? f.chunks : 0;
+      if (chunks <= 0) continue;
+      if (!uploadId || chunks > 60) return json({ error: `「${f.name}」的分块信息不对` }, 400);
       try {
-        const res = await fetch(blobUrl);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        f.data = bytesToBase64Server(new Uint8Array(await res.arrayBuffer()));
-        await del(blobUrl, { token: blobToken });
+        const { blobs } = await list({ prefix: `publish/${uploadId}/${f.name as string}.`, limit: 60, token: blobToken || undefined });
+        const sorted = blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
+        if (sorted.length < chunks) throw new Error(`分块不齐（${sorted.length}/${chunks}）`);
+        const buffers: Uint8Array[] = [];
+        for (const b of sorted) {
+          const res = await fetch(b.url);
+          if (!res.ok) throw new Error(`读取分块失败：HTTP ${res.status}`);
+          buffers.push(new Uint8Array(await res.arrayBuffer()));
+          await del(b.url, { token: blobToken || undefined });
+        }
+        const total = buffers.reduce((n, b) => n + b.length, 0);
+        const merged = new Uint8Array(new ArrayBuffer(total));
+        let offset = 0;
+        for (const b of buffers) {
+          merged.set(b, offset);
+          offset += b.length;
+        }
+        f.data = bytesToBase64Server(merged);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return json({ error: `取回「${f.name}」失败：${message.slice(0, 160)}` }, 500);
+        return json({ error: `拼装「${f.name}」失败：${message.slice(0, 160)}` }, 500);
       }
     }
 
