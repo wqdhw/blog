@@ -4,22 +4,10 @@ import { useId, useRef, useState, useSyncExternalStore, type FormEvent, type Rea
 import Link from "next/link";
 import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
-import {
-  commitFiles,
-  describeGithubError,
-  githubWebUrl,
-  pathExists,
-  probeGithub,
-  type CommitFile,
-  type GithubTarget,
-} from "@/lib/github-commit";
-import { fallbackSlug, slugify } from "@/lib/slug";
+import { bytesToBase64, publishViaRelay, verifyPassword, type RelayFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
-
-/** 本地联调时可以指向模拟的 GitHub 接口：NEXT_PUBLIC_GITHUB_API=http://localhost:3999 */
-const GITHUB_API = process.env.NEXT_PUBLIC_GITHUB_API?.trim() || "https://api.github.com";
 
 type Item = {
   id: string;
@@ -75,27 +63,23 @@ function Field({ label, hint, children }: { label: string; hint?: ReactNode; chi
   );
 }
 
-function target(token: string): GithubTarget {
-  return { api: GITHUB_API, token, repo: siteConfig.github.repo, branch: siteConfig.github.branch };
-}
-
-/** 第一次使用：粘贴一次 GitHub 令牌，存在这台设备的浏览器里，之后直接进入发布。 */
-function TokenSetup() {
+/** 第一次使用：输入一次发布密码，存在这台设备的浏览器里，之后直接进入发布。 */
+function PasswordSetup() {
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    const token = value.trim();
-    if (!token || busy) return;
+    const password = value.trim();
+    if (!password || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await probeGithub(target(token));
-      saveSettings({ token });
+      await verifyPassword(password);
+      saveSettings({ password });
     } catch (err) {
-      setError(describeGithubError(err));
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -105,30 +89,20 @@ function TokenSetup() {
     <div>
       <BackLink />
       <h1 className="mt-4 font-serif text-4xl font-bold tracking-tight">发布</h1>
-      <p className="mt-2 text-muted">第一次使用要放一把 GitHub 令牌在这里，之后这台设备会记住，直接进入发布。</p>
+      <p className="mt-2 text-muted">第一次使用要输入一次发布密码，这台设备会记住，之后直接进入发布。</p>
       <form onSubmit={submit} autoComplete="off" className="mt-8 rounded-3xl bg-ink p-6 text-white sm:p-10">
         <div className="font-script text-3xl text-accent">setup</div>
         <p className="mt-3 text-sm leading-relaxed text-white/70">
-          令牌只保存在这台设备的浏览器里，不会发到别处；只需要博客仓库的 Contents 读写权限。
-          <a
-            href="https://github.com/settings/personal-access-tokens/new"
-            target="_blank"
-            rel="noreferrer"
-            className="text-accent underline underline-offset-2"
-          >
-            去 GitHub 生成
-          </a>
-          （Fine-grained token，只勾选 {siteConfig.github.repo}）。
+          发布密码在服务器端校验，只有对得上才能真正发布；它只保存在这台设备的浏览器里，不会发到别处。
         </p>
         <input
-          aria-label="GitHub 令牌"
+          aria-label="发布密码"
           type="password"
           value={value}
           onChange={(e) => setValue(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
+          autoComplete="current-password"
           className="mt-6 w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-base text-white outline-none transition placeholder:text-white/40 focus:border-accent"
-          placeholder="github_pat_…"
+          placeholder="发布密码"
         />
         {error && (
           <p role="alert" className="mt-3 text-sm text-accent">
@@ -138,9 +112,7 @@ function TokenSetup() {
         <button type="submit" disabled={busy || !value.trim()} className={cn(PRIMARY, "mt-6 w-full sm:w-auto")}>
           {busy ? "验证中…" : "保存并开始"}
         </button>
-        <p className="mt-5 text-xs text-white/50">
-          发布到 {siteConfig.github.repo} 的 {siteConfig.github.branch} 分支。
-        </p>
+        <p className="mt-5 text-xs text-white/50">忘记密码了？到 Vercel 项目的环境变量里改 PUBLISH_PASSWORD，改完重新部署一次。</p>
       </form>
     </div>
   );
@@ -322,23 +294,18 @@ export function PublishApp() {
   async function publish() {
     const name = title.trim();
     if (!name || running) return;
-    const current = target(settings.token);
 
     const controller = new AbortController();
     stopper.current = controller;
     saveSettings({ tags });
     const totalSteps = mode === "recipe" ? steps.filter((s) => s.text.trim()).length : items.length;
     setPhase({ status: "running", done: 0, total: totalSteps, label: "准备中…" });
-    const uploadLabel = (fs: CommitFile[]) =>
-      `正在上传到 GitHub（${fs.length} 个文件，共 ${mbOf(fs.reduce((n, f) => n + f.data.byteLength, 0))}）…`;
+    // base64 约为原始字节的 4/3，这里换算回原始大小给人看
+    const uploadLabel = (fs: RelayFile[]) =>
+      `正在上传（${fs.length} 个文件，共 ${mbOf(Math.round((fs.reduce((n, f) => n + f.data.length, 0) * 3) / 4))}）…`;
 
     try {
-      // 标题变成网址；已经有同名文章就往后加序号
-      const base = slugify(name) || fallbackSlug();
-      let slug = base;
-      for (let n = 2; await pathExists(current, `content/posts/${slug}`, controller.signal); n++) slug = `${base}-${n}`;
-
-      const files: CommitFile[] = [];
+      const files: RelayFile[] = [];
       const skipped: string[] = [];
 
       if (mode === "album") {
@@ -353,17 +320,17 @@ export function PublishApp() {
               // 原图直接上传：不缩放、不重编码
               const image = keepOriginal(item.file);
               const file = `${number}${image.ext}`;
-              files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await image.blob.arrayBuffer()) });
+              files.push({ name: file, data: bytesToBase64(new Uint8Array(await image.blob.arrayBuffer())) });
               media.push({ file, caption: item.caption.trim() || null });
             } else {
               if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
               const file = `${number}${extOf(item.file.name)}`;
-              files.push({ path: `content/posts/${slug}/${file}`, data: new Uint8Array(await item.file.arrayBuffer()) });
+              files.push({ name: file, data: bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) });
               let poster: string | null = null;
               try {
                 const frame = await grabPoster(item.file);
                 poster = `${number}-poster.jpg`;
-                files.push({ path: `content/posts/${slug}/${poster}`, data: new Uint8Array(await frame.blob.arrayBuffer()) });
+                files.push({ name: poster, data: bytesToBase64(new Uint8Array(await frame.blob.arrayBuffer())) });
               } catch {
                 // 抽不出封面帧也能发布，页面上显示占位
               }
@@ -381,18 +348,21 @@ export function PublishApp() {
         if (media.length === 0) throw new Error("没有能发布的照片或视频，看看下面每项旁边的原因");
 
         setPhase({ status: "running", done: items.length, total: items.length, label: uploadLabel(files) });
-        files.push({
-          path: `content/posts/${slug}/index.md`,
-          data: new TextEncoder().encode(
-            buildPost({
-              title: name,
-              date,
-              tags: parseTags(tags),
-              summary: summary.trim(),
-              media,
-              location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
-            }),
-          ),
+        const indexMd = buildPost({
+          title: name,
+          date,
+          tags: parseTags(tags),
+          summary: summary.trim(),
+          media,
+          location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
+        });
+        const result = await publishViaRelay({ title: name, indexMd, files }, settings.password, controller.signal);
+        setPhase({
+          status: "done",
+          title: name,
+          slug: result.slug,
+          commitUrl: `https://github.com/${result.repo}/commit/${result.sha}`,
+          skipped,
         });
       } else {
         // 食谱：步骤按顺序上传，每步的照片按步骤编号命名
@@ -406,40 +376,34 @@ export function PublishApp() {
           if (s.photo) {
             const image = keepOriginal(s.photo);
             photo = `${String(i + 1).padStart(2, "0")}${image.ext}`;
-            files.push({ path: `content/posts/${slug}/${photo}`, data: new Uint8Array(await image.blob.arrayBuffer()) });
+            files.push({ name: photo, data: bytesToBase64(new Uint8Array(await image.blob.arrayBuffer())) });
           }
           stepMeta.push({ text: s.text.trim(), photo });
         }
         setPhase({ status: "running", done: ordered.length, total: ordered.length, label: uploadLabel(files) });
-        files.push({
-          path: `content/posts/${slug}/index.md`,
-          data: new TextEncoder().encode(
-            buildPost({
-              title: name,
-              date,
-              tags: parseTags(tags),
-              summary: summary.trim(),
-              kind: "recipe",
-              steps: stepMeta,
-            }),
-          ),
+        const indexMd = buildPost({
+          title: name,
+          date,
+          tags: parseTags(tags),
+          summary: summary.trim(),
+          kind: "recipe",
+          steps: stepMeta,
+        });
+        const result = await publishViaRelay({ title: name, indexMd, files }, settings.password, controller.signal);
+        setPhase({
+          status: "done",
+          title: name,
+          slug: result.slug,
+          commitUrl: `https://github.com/${result.repo}/commit/${result.sha}`,
+          skipped,
         });
       }
-
-      const commit = await commitFiles(current, files, mode === "recipe" ? `发布食谱：${name}` : `发布：${name}`, controller.signal);
-      setPhase({
-        status: "done",
-        title: name,
-        slug,
-        commitUrl: `${githubWebUrl(current)}/${current.repo}/commit/${commit}`,
-        skipped,
-      });
     } catch (err) {
       if (controller.signal.aborted) {
         setItems((prev) => prev.map((item) => (item.state === "working" ? { ...item, state: "waiting" } : item)));
         setPhase({ status: "idle" });
       } else {
-        setPhase({ status: "error", message: describeGithubError(err, current) });
+        setPhase({ status: "error", message: err instanceof Error ? err.message : String(err) });
       }
     } finally {
       stopper.current = null;
@@ -452,7 +416,7 @@ export function PublishApp() {
     !running &&
     (mode === "album" ? items.length > 0 : steps.some((s) => s.text.trim().length > 0));
 
-  if (!settings.token) return <TokenSetup />;
+  if (!settings.password) return <PasswordSetup />;
 
   if (phase.status === "done") {
     return (
@@ -493,8 +457,8 @@ export function PublishApp() {
       <BackLink />
       <div className="mt-4 flex items-center justify-between gap-4">
         <h1 className="font-serif text-4xl font-bold tracking-tight">发布</h1>
-        <button type="button" onClick={() => saveSettings({ token: "" })} className="text-sm text-muted transition hover:text-foreground">
-          更换令牌
+        <button type="button" onClick={() => saveSettings({ password: "" })} className="text-sm text-muted transition hover:text-foreground">
+          更换密码
         </button>
       </div>
       <p className="mt-2 text-muted">选几张照片或一段视频，写个标题，一两分钟后就能在博客上看到。</p>

@@ -128,12 +128,17 @@ steps:
 
 博客自带一个发布页，地址是 `你的域名/publish`：手机上打开 → 选照片或视频 → 写个标题 → 点「发布」，一两分钟后上线。建议用浏览器菜单里的「添加到主屏幕」放到手机桌面，用起来和 App 一样。
 
-第一次使用要设置一次：
+发布走的是网站自己的中转接口：手机把内容交给 Vercel 的服务器，由服务器提交到 GitHub——手机不用连 GitHub，国内也快。
 
-1. 生成 GitHub 令牌：GitHub 右上角头像 → Settings → 最下面的 Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token。名字随便起，Expiration 选一年；Repository access 选 **Only select repositories**，勾选 `blog`；Permissions → Repository permissions → **Contents** 选 **Read and write**，其它不动。生成后复制那串 `github_pat_…`（只显示这一次）。
-2. 手机上打开 `/publish`：第一次会直接让你粘贴令牌，粘好后点「保存并开始」，验证通过就进入发布界面；之后这台设备不再询问。
+第一次使用要设置两样（各一次）：
 
-令牌只保存在这台手机浏览器的本地存储里，不经过任何别的服务器。换手机或清除了浏览器数据就重新填一次；想作废，到 GitHub 的令牌页面点 Delete 即可。发布页右上角的「更换令牌」可以随时换。
+1. **服务器端**（在电脑上操作一次）：Vercel 项目的 Settings → Environment Variables 里加两个变量：
+   - `GITHUB_TOKEN`：有博客仓库 Contents 读写权限的 GitHub 令牌（生成方法：GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens，只勾选 blog 仓库，权限给 Contents 读写）
+   - `PUBLISH_PASSWORD`：自己定一个发布密码
+   加完后按提示重新部署一次生效。
+2. **手机上**：打开 `/publish`，第一次会让你输入发布密码，验证通过就进入发布界面；之后这台设备不再询问。
+
+发布密码保存在手机的浏览器里、在服务器端校验；GitHub 令牌只存在于 Vercel 的环境变量里，不放在任何浏览器和仓库里。忘记密码就到 Vercel 改 `PUBLISH_PASSWORD`，改完重新部署，再到发布页右上角「更换密码」填新的。
 
 发布页会做的事：
 
@@ -195,8 +200,8 @@ caption IMG_0001.jpg: 山脚
 **iPhone 拍的照片是 HEIC，视频是 HEVC**
 很多浏览器和工具都不认。在手机的“相机 → 格式”里选“兼容性最佳”（照片变 JPG、视频变 H.264），一劳永逸。发布页遇到 HEIC 会跳过并提示你；HEVC 视频能发上去，但很多浏览器放不了。
 
-**发布页提示令牌无效或没有权限**
-到 GitHub 的令牌页面重新生成一个：只勾选博客仓库，权限给 Contents 读写，然后到发布页的「GitHub 设置」里换上。
+**发布提示密码不对或提示服务器没配置**
+到 Vercel 项目的 Settings → Environment Variables 检查 `PUBLISH_PASSWORD` 和 `GITHUB_TOKEN` 两个变量，改完按提示重新部署一次；再到发布页右上角「更换密码」填新密码。
 
 **发布页打不开**
 `xxx.vercel.app` 的地址在国内经常被拦。绑定自己的域名后用 `你的域名/publish`；在那之前可以先在电脑上打开。
