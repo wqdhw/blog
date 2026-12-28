@@ -1,9 +1,17 @@
 /**
- * 发布中转的分片上传接口：原图大于单请求上限（约 4.5 MB）时，
- * 发布页把文件切成小块，逐块经这里写进 Vercel 的对象存储，
- * 最后由 /api/publish 一次性拼装并提交到 GitHub。
+ * 发布中转的分片上传接口：大文件（原图）从浏览器**直传** Vercel 的对象存储——
+ * 平台对普通请求有约 4.5 MB 的限制，直传不受影响；这个路由只负责：
+ * 1. 校验发布密码后签发上传令牌（handleUpload 助手）
+ * 2. 接收对象存储的上传完成事件
+ * 最后由 /api/publish 从对象存储取回文件、提交到 GitHub 并清理。
+ *
+ * 需要在 Vercel 配置的环境变量：
+ *   GITHUB_TOKEN       提交到 GitHub 用
+ *   PUBLISH_PASSWORD   发布密码（发布页里填的那个）
+ *   BLOB_READ_WRITE_TOKEN  创建 Blob 存储时自动添加
+ * 改完环境变量要重新部署一次才生效。
  */
-import { createMultipartUpload, uploadPart } from "@vercel/blob";
+import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 
 export const runtime = "edge";
 
@@ -13,63 +21,54 @@ const json = (data: Record<string, unknown>, status: number) =>
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 
-const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN ?? "";
+/**
+ * Blob 的鉴权信息：没有读写令牌时传 undefined，
+ * SDK 会改用 Vercel 的 OIDC 令牌 + BLOB_STORE_ID（部署在 Vercel 上自动可用）。
+ */
+const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
 
-function checkPassword(body: Record<string, unknown>): { error: string; status: number } | null {
-  const expected = process.env.PUBLISH_PASSWORD ?? "";
-  if (!expected) return { error: "服务器还没配置发布密码（需要在 Vercel 设置 PUBLISH_PASSWORD 环境变量）", status: 500 };
-  if (typeof body.password !== "string" || body.password !== expected) return { error: "发布密码不对，在设置里检查一下", status: 401 };
-  return null;
-}
-
-function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(data);
-  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-export async function POST(req: Request) {
-  let body: Record<string, unknown>;
+export async function POST(request: Request) {
+  // 1) 发布密码在签发令牌前校验：密码由发布页放在 clientPayload 里送过来
+  let body: HandleUploadBody;
   try {
-    body = (await req.json()) as Record<string, unknown>;
+    body = (await request.json()) as HandleUploadBody;
   } catch {
     return json({ error: "请求格式不对" }, 400);
   }
-  const pwError = checkPassword(body);
-  if (pwError) return json({ error: pwError.error }, pwError.status);
-
-  const action = typeof body.action === "string" ? body.action : "";
-  const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  if (!uploadId || !name || !/^[^/\\]+\.[A-Za-z0-9]+$/.test(name)) {
-    return json({ error: "参数不全" }, 400);
+  const expected = process.env.PUBLISH_PASSWORD ?? "";
+  if (!expected) return json({ error: "服务器还没配置发布密码（需要在 Vercel 设置 PUBLISH_PASSWORD 环境变量）" }, 500);
+  if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
+    return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
   }
-  const pathname = `publish/${uploadId}/${name}`;
-  const token = blobToken();
-  if (!token) return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
 
+  const clientPayload =
+    body.type === "blob.generate-client-token" && typeof body.payload?.clientPayload === "string" ? body.payload.clientPayload : null;
+  if (!clientPayload || clientPayload !== expected) {
+    return json({ error: "发布密码不对，在设置里检查一下" }, 401);
+  }
+
+  // 2) 签发上传令牌并接收完成事件
   try {
-    if (action === "init") {
-      const mp = await createMultipartUpload(pathname, { access: "private", token });
-      return json({ key: mp.key, uploadId: mp.uploadId }, 200);
-    }
-    if (action === "part") {
-      const key = typeof body.key === "string" ? body.key : "";
-      const blobUploadId = typeof body.blobUploadId === "string" ? body.blobUploadId : "";
-      const partNumber = typeof body.partNumber === "number" ? body.partNumber : 0;
-      const data = typeof body.data === "string" ? body.data : "";
-      if (!key || !blobUploadId || partNumber < 1 || !data) return json({ error: "参数不全" }, 400);
-      const part = await uploadPart(pathname, new Blob([decodeBase64(data)]), {
-        access: "private",
-        uploadId: blobUploadId,
-        key,
-        partNumber,
-        token,
-      });
-      return json({ etag: part.etag, partNumber: part.partNumber }, 200);
-    }
-    return json({ error: "未知操作" }, 400);
+    const result = await handleUpload({
+      body,
+      request,
+      token: blobToken(),
+      onBeforeGenerateToken: async (pathname) => {
+        if (!pathname.startsWith("publish/") || pathname.includes("..")) {
+          throw new Error("路径不对");
+        }
+        return {
+          allowedContentTypes: ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "video/mp4", "video/quicktime", "video/webm"],
+          maximumSizeInBytes: 95 * 1024 * 1024,
+          addRandomSuffix: true,
+        };
+      },
+      onUploadCompleted: async ({ blob }) => {
+        // 临时对象：提交完成后会被删掉；这里只做记录
+        console.log(`blob 上传完成：${blob.pathname}`);
+      },
+    });
+    return json(result as Record<string, unknown>, 200);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `对象存储操作失败：${message.slice(0, 160)}` }, 500);

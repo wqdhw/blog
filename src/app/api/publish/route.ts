@@ -3,18 +3,19 @@
  * 好处：设备只连你自己的域名（国内访问快），GitHub 的令牌保存在服务器环境变量里，
  * 不需要存在任何浏览器里。
  *
- * 大文件（原图）走分片直传：先经 /api/publish/multipart 逐块写进 Vercel 的对象存储，
- * 最后一次请求里带上分片信息，这里拼装完整文件后提交。
+ * 大文件（原图）走浏览器直传：先经 /api/publish/multipart 校验密码并签发令牌，
+ * 文件直接写进 Vercel 的对象存储，最后一次请求带上对象地址，这里取回字节、
+ * 提交到 GitHub 并清理临时对象。
  *
- * 需要在 Vercel 配置两个环境变量：
- *   GITHUB_TOKEN      有博客仓库 Contents 读写权限的 fine-grained token
- *   PUBLISH_PASSWORD  发布密码（发布页里填的那个）
- * （对象存储的 BLOB_* 环境变量在创建 Blob 存储时自动添加）
+ * 需要在 Vercel 配置的环境变量：
+ *   GITHUB_TOKEN       有博客仓库 Contents 读写权限的 fine-grained token
+ *   PUBLISH_PASSWORD   发布密码（发布页里填的那个）
+ *   BLOB_READ_WRITE_TOKEN  创建 Blob 存储时自动添加
  * 改完环境变量要重新部署一次才生效。
  *
  * 本地联调可以用环境变量指向模拟接口：GITHUB_API_BASE=http://localhost:3999
  */
-import { completeMultipartUpload, del } from "@vercel/blob";
+import { del } from "@vercel/blob";
 import { siteConfig } from "@/site.config";
 import { fallbackSlug, slugify } from "@/lib/slug";
 
@@ -24,7 +25,7 @@ const API_BASE = process.env.GITHUB_API_BASE?.trim() || "https://api.github.com"
 const REPO = siteConfig.github.repo;
 const BRANCH = siteConfig.github.branch;
 
-type IncomingFile = { name?: unknown; data?: unknown; mp?: unknown };
+type IncomingFile = { name?: unknown; blobUrl?: unknown; data?: unknown };
 type Payload = {
   password?: unknown;
   title?: unknown;
@@ -101,11 +102,8 @@ export async function POST(req: Request) {
     if (!/^[^/\\]+\.[A-Za-z0-9]+$/.test(f.name) || f.name.includes("..")) {
       return json({ error: `文件名不对：${String(f.name).slice(0, 40)}` }, 400);
     }
-    if (typeof f.data === "string") {
-      const bytes = Math.ceil((f.data.length * 3) / 4);
-      if (bytes > 95 * 1024 * 1024) return json({ error: `${f.name} 超过 95 MB，GitHub 放不下` }, 400);
-    } else if (f.mp == null || typeof f.mp !== "object") {
-      return json({ error: `「${f.name}」缺少文件数据` }, 400);
+    if (typeof f.blobUrl !== "string" || !f.blobUrl.startsWith("https://")) {
+      return json({ error: `「${f.name}」缺少文件地址（先完成直传）` }, 400);
     }
   }
 
@@ -118,36 +116,18 @@ export async function POST(req: Request) {
       return json({ error: "服务器还没配置 GitHub 令牌（需要在 Vercel 设置 GITHUB_TOKEN 环境变量）" }, 500);
     }
 
-    // 4) 组装分片上传的大文件：完成分片 → 取回字节 → 转成 base64
+    // 4) 从对象存储取回直传的文件，转成 base64
+    const blobToken = process.env.BLOB_READ_WRITE_TOKEN ?? "";
     for (const f of files) {
-      if (typeof f.data === "string") continue;
-      const mp = f.mp as { pathname: string; key: string; uploadId: string; parts: { etag: string; partNumber: number }[] } | undefined;
-      if (!mp || !mp.pathname.startsWith("publish/") || mp.pathname.includes("..") || !Array.isArray(mp.parts)) {
-        return json({ error: `「${f.name}」的分片信息不对` }, 400);
-      }
-      const pathname = mp.pathname;
-      const blobToken = process.env.BLOB_READ_WRITE_TOKEN ?? "";
-      if (!blobToken) return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
+      const blobUrl = f.blobUrl as string;
       try {
-        const completed = await completeMultipartUpload(pathname, mp.parts as { etag: string; partNumber: number }[], {
-          access: "private",
-          uploadId: mp.uploadId,
-          key: mp.key,
-          token: blobToken,
-        });
-        const fetchUrl = completed.downloadUrl ?? completed.url;
-        let res = await fetch(fetchUrl);
-        if (!res.ok) {
-          // 私有存储的兜底：带上读写令牌再取一次
-          res = await fetch(completed.url, { headers: { Authorization: `Bearer ${blobToken}` } });
-        }
+        const res = await fetch(blobUrl);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const bytes = new Uint8Array(await res.arrayBuffer());
-        f.data = bytesToBase64Server(bytes);
-        await del(completed.url, { token: blobToken });
+        f.data = bytesToBase64Server(new Uint8Array(await res.arrayBuffer()));
+        await del(blobUrl, { token: blobToken });
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        return json({ error: `组装「${f.name}」失败：${message.slice(0, 160)}` }, 500);
+        return json({ error: `取回「${f.name}」失败：${message.slice(0, 160)}` }, 500);
       }
     }
 
