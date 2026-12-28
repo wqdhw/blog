@@ -13,7 +13,7 @@ export type RelayUploadedFile = {
   chunks?: number;
 };
 
-export type RelayResult = { slug: string; sha: string; repo: string };
+export type RelayResult = { slug: string };
 
 /**
  * 单个文件小于这个体积时直接随提交请求发；更大的切成约 3 MB 的分块，
@@ -50,11 +50,11 @@ export async function publishViaRelay(
     if (signal?.aborted) throw err;
     throw new Error("连不上发布接口，检查网络后重试");
   }
-  const data = (await res.json().catch(() => null)) as { error?: string; slug?: string; sha?: string; repo?: string } | null;
-  if (!res.ok || typeof data?.slug !== "string" || typeof data.sha !== "string" || typeof data.repo !== "string") {
+  const data = (await res.json().catch(() => null)) as { error?: string; slug?: string } | null;
+  if (!res.ok || typeof data?.slug !== "string") {
     throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
   }
-  return { slug: data.slug, sha: data.sha, repo: data.repo };
+  return { slug: data.slug };
 }
 
 /** 检查发布密码是否和服务器上的一致（不发布任何内容）。 */

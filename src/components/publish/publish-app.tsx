@@ -27,7 +27,7 @@ type Step = { id: string; text: string; photo: File | null; preview: string | nu
 type Phase =
   | { status: "idle" }
   | { status: "running"; done: number; total: number; label: string }
-  | { status: "done"; title: string; slug: string; commitUrl: string; skipped: string[] }
+  | { status: "done"; title: string; slug: string; commitUrl: string | null; skipped: string[] }
   | { status: "error"; message: string };
 
 const PRIMARY =
@@ -367,7 +367,7 @@ export function PublishApp() {
           status: "done",
           title: name,
           slug: result.slug,
-          commitUrl: `https://github.com/${result.repo}/commit/${result.sha}`,
+          commitUrl: null,
           skipped,
         });
       } else {
@@ -404,7 +404,7 @@ export function PublishApp() {
           status: "done",
           title: name,
           slug: result.slug,
-          commitUrl: `https://github.com/${result.repo}/commit/${result.sha}`,
+          commitUrl: null,
           skipped,
         });
       }
@@ -449,9 +449,6 @@ export function PublishApp() {
           <div className="mt-8 flex flex-wrap gap-3">
             <a href={`${siteConfig.url}/posts/${encodeURIComponent(phase.slug)}`} className={PRIMARY}>
               查看文章
-            </a>
-            <a href={phase.commitUrl} target="_blank" rel="noreferrer" className={cn(SECONDARY, "border-white/30 text-white hover:border-white")}>
-              GitHub 上的提交记录
             </a>
           </div>
           <button type="button" onClick={reset} className="mt-8 text-sm text-white/70 underline underline-offset-4 transition hover:text-white">
