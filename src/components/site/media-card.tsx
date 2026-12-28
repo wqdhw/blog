@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { PostListItem } from "@/lib/content-types";
 import { postHref } from "@/lib/content";
 import { formatDate } from "@/lib/format";
+import { LocationChip } from "./article-list";
 import { Thumb } from "./pic";
 
 /** 照片墙里的一格：圆角封面 + 底部渐变 + 标题，视频带角标。 */
@@ -38,6 +39,7 @@ export function MediaCard({ post, priority, sizes }: { post: PostListItem; prior
             {formatDate(post.publishedAt)}
             {count && ` · ${count}`}
           </div>
+          {post.locationOverview && post.location && <LocationChip text={post.location} className="mt-0.5 text-xs text-white/75" />}
         </div>
       </div>
     </Link>

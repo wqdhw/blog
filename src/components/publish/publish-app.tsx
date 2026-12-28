@@ -15,7 +15,7 @@ import {
 } from "@/lib/github-commit";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { buildPost, parseTags, type PostMedia } from "@/lib/publish-post";
-import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, uploadCheck } from "@/lib/publish-media";
+import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, reverseGeocode, uploadCheck } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
 /** 本地联调时可以指向模拟的 GitHub 接口：NEXT_PUBLIC_GITHUB_API=http://localhost:3999 */
@@ -152,6 +152,11 @@ export function PublishApp() {
   const [tagsDraft, setTagsDraft] = useState<string | null>(null);
   const tags = tagsDraft ?? settings.tags;
   const [summary, setSummary] = useState("");
+  /** 拍摄地点：发布时从照片的 EXIF 位置解析出来，也可以手动填 */
+  const [location, setLocation] = useState("");
+  const [locDetail, setLocDetail] = useState(true);
+  const [locOverview, setLocOverview] = useState(true);
+  const [geoNote, setGeoNote] = useState<string | null>(null);
   const [items, setItems] = useState<Item[]>([]);
   const [rejected, setRejected] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
@@ -174,9 +179,32 @@ export function PublishApp() {
     }
     if (skipped.length > 0) setRejected(skipped);
     if (added.length > 0) setRejected([]);
-    if (added.length > 0) setItems((prev) => [...prev, ...added]);
+    if (added.length > 0) {
+      setItems((prev) => [...prev, ...added]);
+      // 地点还空着就从新加的照片里找拍摄位置
+      if (!location.trim() && !geoNote?.startsWith("正在")) void detectLocation(added);
+    }
     // 清掉选择，这样下次还能选同一个文件
     if (picker.current) picker.current.value = "";
+  }
+
+  /** 从照片的 EXIF 里读拍摄坐标，再转成地名；找不到就提示手动填。 */
+  async function detectLocation(candidates: Item[]) {
+    setGeoNote("正在读取照片的拍摄地点…");
+    for (const item of candidates) {
+      if (item.kind !== "image") continue;
+      const geo = await readGeo(item.file);
+      if (!geo) continue;
+      const name = await reverseGeocode(geo);
+      if (name) {
+        setLocation(name);
+        setGeoNote(`已从「${item.file.name}」解析出拍摄地点，可以修改`);
+      } else {
+        setGeoNote("读到了拍摄坐标，但转成地名失败了，可以手动填写");
+      }
+      return;
+    }
+    setGeoNote("照片里没有位置信息，地点可以手动填写");
   }
 
   function updateItem(id: string, patch: Partial<Item>) {
@@ -195,6 +223,10 @@ export function PublishApp() {
     setTitle("");
     setTagsDraft(null);
     setSummary("");
+    setLocation("");
+    setLocDetail(true);
+    setLocOverview(true);
+    setGeoNote(null);
     setRejected([]);
     setPhase({ status: "idle" });
   }
@@ -270,7 +302,16 @@ export function PublishApp() {
       });
       files.push({
         path: `content/posts/${slug}/index.md`,
-        data: new TextEncoder().encode(buildPost({ title: name, date, tags: parseTags(tags), summary: summary.trim(), media })),
+        data: new TextEncoder().encode(
+          buildPost({
+            title: name,
+            date,
+            tags: parseTags(tags),
+            summary: summary.trim(),
+            media,
+            location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
+          }),
+        ),
       });
       const commit = await commitFiles(current, files, `发布：${name}`, controller.signal);
       setPhase({
@@ -370,6 +411,36 @@ export function PublishApp() {
           <Field label="摘要（可不填）">
             {(id) => <input id={id} className={INPUT} value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={140} disabled={running} />}
           </Field>
+        </div>
+
+        <div className={cn("rounded-2xl border border-border p-4", running && "opacity-60")}>
+          <Field
+            label="地点（可不填）"
+            hint={geoNote ?? "从照片的拍摄位置自动解析；照片没带位置信息时可以手动填"}
+          >
+            {(id, hintId) => (
+              <input
+                id={id}
+                aria-describedby={hintId}
+                className={INPUT}
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder="拍摄地点，例如「杭州 · 西湖」"
+                maxLength={60}
+                disabled={running}
+              />
+            )}
+          </Field>
+          <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted">
+            <label className="inline-flex items-center gap-2">
+              <input type="checkbox" checked={locDetail} onChange={(e) => setLocDetail(e.target.checked)} disabled={running} className="h-4 w-4 accent-accent" />
+              在详情页显示
+            </label>
+            <label className="inline-flex items-center gap-2">
+              <input type="checkbox" checked={locOverview} onChange={(e) => setLocOverview(e.target.checked)} disabled={running} className="h-4 w-4 accent-accent" />
+              在概览卡片上显示
+            </label>
+          </div>
         </div>
 
         <div>

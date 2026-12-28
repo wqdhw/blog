@@ -45,6 +45,12 @@ export type Post = {
   featured: boolean;
   /** 草稿只在本地开发时出现，构建上线时忽略 */
   draft: boolean;
+  /** 拍摄地点（发布时从照片位置解析或手动填写） */
+  location: string | null;
+  /** 详情页显示地点 */
+  locationDetail: boolean;
+  /** 概览卡片显示地点 */
+  locationOverview: boolean;
   cover: MediaItem | null;
   /** 图集：照片和视频混排 */
   media: MediaItem[];
@@ -56,7 +62,7 @@ export type Post = {
 
 export type PostListItem = Pick<
   Post,
-  "slug" | "title" | "summary" | "kind" | "publishedAt" | "tags" | "cover" | "photoCount" | "videoCount" | "draft"
+  "slug" | "title" | "summary" | "kind" | "publishedAt" | "tags" | "cover" | "photoCount" | "videoCount" | "draft" | "location" | "locationOverview"
 >;
 
 export type PageResult<T> = {

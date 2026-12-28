@@ -4,6 +4,9 @@
 
 export type PostMedia = { file: string; poster?: string | null; caption?: string | null };
 
+/** 拍摄地点：文字 + 在哪里显示 */
+export type PostLocation = { text: string; detail: boolean; overview: boolean };
+
 /** 标签输入框的内容（逗号分隔）→ 标签列表 */
 export function parseTags(input: string): string[] {
   return [...new Set(input.split(/[,，]/).map((s) => s.trim()).filter(Boolean))];
@@ -12,13 +15,23 @@ export function parseTags(input: string): string[] {
 /** 字符串用 JSON 的双引号写法，正好是合法的 YAML，省去转义烦恼。 */
 const q = (s: string) => JSON.stringify(s);
 
-export function buildPost(post: { title: string; date: string; tags: string[]; summary?: string | null; media: PostMedia[] }): string {
+export function buildPost(post: {
+  title: string;
+  date: string;
+  tags: string[];
+  summary?: string | null;
+  media: PostMedia[];
+  location?: PostLocation | null;
+}): string {
   const lines = [
     "---",
     `title: ${q(post.title)}`,
     `date: ${post.date}`,
     `tags: [${post.tags.map(q).join(", ")}]`,
     post.summary ? `summary: ${q(post.summary)}` : null,
+    post.location ? `location: ${q(post.location.text)}` : null,
+    post.location ? `locationDetail: ${post.location.detail}` : null,
+    post.location ? `locationOverview: ${post.location.overview}` : null,
     "media:",
     ...post.media.flatMap((m) => [`  - file: ${q(m.file)}`, m.poster ? `    poster: ${q(m.poster)}` : null, m.caption ? `    caption: ${q(m.caption)}` : null]),
     "---",

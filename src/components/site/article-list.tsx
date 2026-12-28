@@ -5,16 +5,38 @@ import { formatDate, readingTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { Thumb } from "./pic";
 
+function Pin() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="shrink-0">
+      <path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" />
+      <circle cx="12" cy="10" r="3" />
+    </svg>
+  );
+}
+
+/** 📍 地点小标签：详情页和概览卡片共用。 */
+export function LocationChip({ text, className }: { text: string; className?: string }) {
+  return (
+    <span className={cn("inline-flex items-center gap-1", className)}>
+      <Pin />
+      {text}
+    </span>
+  );
+}
+
 /** 一行元信息：日期、篇数或阅读时长、标签 */
 export function PostMeta({
   post,
   body,
+  location,
   className,
   tagLimit = 2,
 }: {
-  post: Pick<PostListItem, "kind" | "publishedAt" | "photoCount" | "videoCount" | "tags">;
+  post: Pick<PostListItem, "kind" | "publishedAt" | "photoCount" | "videoCount" | "tags" | "location">;
   /** 阅读时长按正文计算 */
   body?: string;
+  /** 要显示的拍摄地点；不传就不显示 */
+  location?: string | null;
   className?: string;
   tagLimit?: number;
 }) {
@@ -30,6 +52,7 @@ export function PostMeta({
   ].filter(Boolean);
   return (
     <div className={cn("flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-faint", className)}>
+      {location && <LocationChip text={location} />}
       {parts.map((p, i) => (
         <span key={i}>{p}</span>
       ))}
@@ -61,7 +84,7 @@ export function ArticleRow({ post, priority }: { post: PostListItem; priority?: 
         {post.summary && (
           <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted sm:text-base">{post.summary}</p>
         )}
-        <PostMeta post={post} className="mt-3" />
+        <PostMeta post={post} location={post.locationOverview ? post.location : null} className="mt-3" />
       </div>
       {post.cover?.thumbUrl && (
         <div className="w-24 shrink-0 overflow-hidden rounded-2xl bg-border/40 sm:w-56">

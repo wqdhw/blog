@@ -76,6 +76,10 @@ type RawFrontmatter = {
   media?: unknown;
   /** media 的别名 */
   images?: unknown;
+  /** 拍摄地点 */
+  location?: unknown;
+  locationDetail?: unknown;
+  locationOverview?: unknown;
 };
 
 class ProblemList {
@@ -389,6 +393,7 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
   }
 
   const summary = asString(raw.summary) ?? deriveSummary(body);
+  const location = asString(raw.location);
 
   // 图集：没写 media 就取文章夹里的全部图片和视频
   let rawMedia: RawMedia[] | null = null;
@@ -430,6 +435,9 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
     tags,
     featured: asBool(raw.featured) ?? false,
     draft: asBool(raw.draft) ?? false,
+    location,
+    locationDetail: asBool(raw.locationDetail) ?? true,
+    locationOverview: asBool(raw.locationOverview) ?? false,
     cover,
     media,
     photoCount: media.filter((m) => m.kind === "image").length,
@@ -519,8 +527,8 @@ export const postHref = (slug: string) => `/posts/${encodeURIComponent(slug)}`;
 export const tagHref = (slug: string) => `/tags/${encodeURIComponent(slug)}`;
 
 function toListItem(post: Post): PostListItem {
-  const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft } = post;
-  return { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft };
+  const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationOverview } = post;
+  return { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationOverview };
 }
 
 export async function listPosts(

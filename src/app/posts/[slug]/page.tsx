@@ -72,7 +72,7 @@ function AlbumPost({ post }: { post: Post }) {
                 {post.title}
               </h1>
               {post.summary && <p className="mt-3 line-clamp-2 max-w-2xl text-white/85">{post.summary}</p>}
-              <PostMeta post={post} className="mt-4 text-white/75" tagLimit={99} />
+              <PostMeta post={post} location={post.locationDetail ? post.location : null} className="mt-4 text-white/75" tagLimit={99} />
             </div>
           </div>
         </section>
@@ -80,7 +80,7 @@ function AlbumPost({ post }: { post: Post }) {
         <div className="mx-auto w-full max-w-6xl px-5 pt-10 sm:px-8 sm:pt-16">
           <Breadcrumb section="album" />
           <h1 className="mt-3 font-serif text-4xl font-bold leading-tight tracking-tight sm:text-5xl">{post.title}</h1>
-          <PostMeta post={post} className="mt-4" tagLimit={99} />
+          <PostMeta post={post} location={post.locationDetail ? post.location : null} className="mt-4" tagLimit={99} />
         </div>
       )}
 
@@ -115,7 +115,7 @@ function ArticlePost({ post }: { post: Post }) {
         <Breadcrumb section="article" />
         <h1 className="mt-4 font-serif text-4xl font-bold leading-tight tracking-tight sm:text-5xl">{post.title}</h1>
         {post.summary && <p className="mt-4 text-lg leading-relaxed text-muted">{post.summary}</p>}
-        <PostMeta post={post} body={post.body} className="mt-5" tagLimit={99} />
+        <PostMeta post={post} body={post.body} location={post.locationDetail ? post.location : null} className="mt-5" tagLimit={99} />
 
         {post.cover?.thumbUrl && (
           <div className="mt-8 aspect-[16/9] overflow-hidden rounded-3xl bg-border/40 sm:aspect-[2/1]">
