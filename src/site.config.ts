@@ -11,8 +11,8 @@ export const siteConfig = {
   tagline: "notes & photos",
   /** 作者名，显示在页脚版权行；留空则不显示 */
   author: "",
-  /** 线上地址，用于搜索引擎的规范链接；本地不用改 */
-  url: process.env.NEXT_PUBLIC_SITE_URL?.trim() || "http://localhost:3000",
+  /** 线上地址，用于搜索引擎的规范链接 */
+  url: process.env.NEXT_PUBLIC_SITE_URL?.trim() || "https://moumangtai.cn",
   /**
    * NAS 对外访问的根地址（不要以 / 结尾），例如 "https://nas.example.com"。
    * 文章里写 nas://photos/x.jpg 的地址会拼在它后面。回家配好 NAS 公网访问后填这里。
