@@ -107,7 +107,8 @@ export async function POST(req: Request) {
     const hasChunks = typeof f.chunks === "number" && f.chunks > 0;
     if (!hasData && !hasChunks) return json({ error: `「${f.name}」缺少文件数据` }, 400);
     if (hasData) {
-      const bytes = Math.ceil((f.data.length * 3) / 4);
+      const dataStr = f.data as string;
+      const bytes = Math.ceil((dataStr.length * 3) / 4);
       if (bytes > 95 * 1024 * 1024) return json({ error: `${f.name} 超过 95 MB，GitHub 放不下` }, 400);
     }
   }
