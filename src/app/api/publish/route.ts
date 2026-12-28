@@ -155,7 +155,7 @@ export async function POST(req: Request) {
           offset += b.length;
         }
       }
-      const blob = await put(`media/${slug}/${name}`, new Blob([bytes]), { access: "public", token: blobToken(), addRandomSuffix: false });
+      const blob = await put(`media/${slug}/${name}`, new Blob([bytes]), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true });
       urls.set(name, blob.url);
       // 清理已拼装的分块
       if (chunkUrls.length > 0) await del(chunkUrls, { token: blobToken() }).catch(() => undefined);
@@ -222,8 +222,8 @@ export async function POST(req: Request) {
     steps: kind === "recipe" ? stepsJson : [],
   };
   try {
-    await put(`posts/${slug}.json`, JSON.stringify(postJson), { access: "public", token: blobToken(), addRandomSuffix: false, contentType: "application/json" });
-    await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, contentType: "text/plain" });
+    await put(`posts/${slug}.json`, JSON.stringify(postJson), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+    await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `文章写入失败：${message.slice(0, 160)}` }, 500);
