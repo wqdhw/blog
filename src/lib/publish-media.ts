@@ -75,6 +75,26 @@ export async function readGeo(file: File): Promise<PhotoGeo | null> {
   return null;
 }
 
+/** 读照片的拍摄时间（EXIF DateTimeOriginal）；没有返回 null。 */
+export async function readTakenTime(file: File): Promise<Date | null> {
+  try {
+    const picked = (await exifr.parse(file, { pick: ["DateTimeOriginal", "CreateDate"] })) as Record<string, unknown> | undefined;
+    for (const key of ["DateTimeOriginal", "CreateDate"]) {
+      const v = picked?.[key];
+      const d =
+        v instanceof Date
+          ? v
+          : typeof v === "string"
+            ? new Date(v.replace(/^(\d{4}):(\d{2}):(\d{2})/, "$1-$2-$3"))
+            : null;
+      if (d && !Number.isNaN(d.getTime())) return d;
+    }
+  } catch {
+    // 没有 EXIF 当没有
+  }
+  return null;
+}
+
 /** 坐标 → 地名。多个服务依次尝试，全都失败返回 null（调用方让用户手动填）。 */
 export async function reverseGeocode(geo: PhotoGeo): Promise<string | null> {
   const { latitude, longitude } = geo;

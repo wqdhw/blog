@@ -15,7 +15,7 @@ import {
 } from "@/lib/github-commit";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { buildPost, parseTags, type PostMedia } from "@/lib/publish-post";
-import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, reverseGeocode, uploadCheck } from "@/lib/publish-media";
+import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
 /** 本地联调时可以指向模拟的 GitHub 接口：NEXT_PUBLIC_GITHUB_API=http://localhost:3999 */
@@ -157,6 +157,10 @@ export function PublishApp() {
   const [locDetail, setLocDetail] = useState(true);
   const [locOverview, setLocOverview] = useState(true);
   const [geoNote, setGeoNote] = useState<string | null>(null);
+  /** 日期的提示（自动按拍摄时间填写后显示） */
+  const [dateNote, setDateNote] = useState<string | null>(null);
+  /** 用户手动改过日期后，就不再用拍摄时间覆盖 */
+  const dateTouched = useRef(false);
   const [items, setItems] = useState<Item[]>([]);
   const [rejected, setRejected] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
@@ -181,30 +185,47 @@ export function PublishApp() {
     if (added.length > 0) setRejected([]);
     if (added.length > 0) {
       setItems((prev) => [...prev, ...added]);
-      // 地点还空着就从新加的照片里找拍摄位置
-      if (!location.trim() && !geoNote?.startsWith("正在")) void detectLocation(added);
+      // 从新加的照片里找拍摄位置和时间
+      if (added.some((a) => a.kind === "image") && !geoNote?.startsWith("正在")) void detectFromPhotos(added);
     }
     // 清掉选择，这样下次还能选同一个文件
     if (picker.current) picker.current.value = "";
   }
 
-  /** 从照片的 EXIF 里读拍摄坐标，再转成地名；找不到就提示手动填。 */
-  async function detectLocation(candidates: Item[]) {
-    setGeoNote("正在读取照片的拍摄地点…");
+  /** 从照片的 EXIF 里读拍摄坐标和时间：坐标转成地名，时间填进日期。 */
+  async function detectFromPhotos(candidates: Item[]) {
+    setGeoNote("正在读取照片的拍摄信息…");
+    let geo: PhotoGeo | null = null;
+    let geoFile = "";
+    let earliest: Date | null = null;
     for (const item of candidates) {
       if (item.kind !== "image") continue;
-      const geo = await readGeo(item.file);
-      if (!geo) continue;
+      const [g, taken] = await Promise.all([readGeo(item.file), readTakenTime(item.file)]);
+      if (g && !geo) {
+        geo = g;
+        geoFile = item.file.name;
+      }
+      if (taken && (!earliest || taken < earliest)) earliest = taken;
+    }
+
+    // 地点
+    if (geo) {
       const name = await reverseGeocode(geo);
       if (name) {
         setLocation(name);
-        setGeoNote(`已从「${item.file.name}」解析出拍摄地点，可以修改`);
+        setGeoNote(`已从「${geoFile}」解析出拍摄地点，可以修改`);
       } else {
         setGeoNote("读到了拍摄坐标，但转成地名失败了，可以手动填写");
       }
-      return;
+    } else {
+      setGeoNote("照片里没有位置信息，地点可以手动填写");
     }
-    setGeoNote("照片里没有位置信息，地点可以手动填写");
+
+    // 日期：取最早的一张拍摄时间（手动改过日期就不覆盖）
+    if (earliest && !dateTouched.current) {
+      setDate(localDate(earliest));
+      setDateNote(`已按照片拍摄时间填写（最早一张：${localDate(earliest)}），可以修改`);
+    }
   }
 
   function updateItem(id: string, patch: Partial<Item>) {
@@ -227,6 +248,8 @@ export function PublishApp() {
     setLocDetail(true);
     setLocOverview(true);
     setGeoNote(null);
+    setDateNote(null);
+    dateTouched.current = false;
     setRejected([]);
     setPhase({ status: "idle" });
   }
@@ -390,8 +413,21 @@ export function PublishApp() {
               <input id={id} className={INPUT} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="这次拍了什么" maxLength={80} disabled={running} />
             )}
           </Field>
-          <Field label="日期">
-            {(id) => <input id={id} type="date" className={INPUT} value={date} max={localDate()} onChange={(e) => setDate(e.target.value)} disabled={running} />}
+          <Field label="日期" hint={dateNote ?? undefined}>
+            {(id) => (
+              <input
+                id={id}
+                type="date"
+                className={INPUT}
+                value={date}
+                max={localDate()}
+                onChange={(e) => {
+                  setDate(e.target.value);
+                  dateTouched.current = true;
+                }}
+                disabled={running}
+              />
+            )}
           </Field>
         </div>
         <div className={cn("grid gap-4 sm:grid-cols-[10rem_1fr]", running && "opacity-60")}>
