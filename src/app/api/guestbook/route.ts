@@ -1,9 +1,8 @@
 /**
  * 留言板接口（边缘运行时）。
  *
- * 留言存放在对象存储的 guestbook/messages.json 里，用私有访问：
- *   - 只有服务端带令牌能读，访客永远通过本接口拿数据
- *   - 读取直连源存储（useCache: false），刚写完就能读到，不被 CDN 旧缓存坑
+ * 留言存放在对象存储的 guestbook/messages.json 里，访客永远通过本接口拿数据。
+ * 服务端读取用 useCache: false 直连源存储，刚写完就能读到，不被 CDN 旧缓存坑。
  *
  *   GET     返回全部留言（新的在前），访客读取，无需任何凭据
  *   POST    提交一条留言（昵称 + 内容；蜜罐字段防机器人；同浏览器/IP 60 秒限一条）
@@ -61,7 +60,8 @@ async function streamToText(stream: ReadableStream<Uint8Array>): Promise<string>
 }
 
 async function readMessages(): Promise<Message[]> {
-  const result = await get(FILE, { access: "private", useCache: false, token: blobToken() });
+  // useCache: false 直连源存储取最新内容（绕开对象存储 CDN 的旧缓存）
+  const result = await get(FILE, { access: "public", useCache: false, token: blobToken() });
   if (!result || result.statusCode !== 200) return [];
   const data = JSON.parse(await streamToText(result.stream)) as Message[];
   return Array.isArray(data) ? data : [];
@@ -69,7 +69,7 @@ async function readMessages(): Promise<Message[]> {
 
 async function writeMessages(messages: Message[]): Promise<void> {
   await put(FILE, JSON.stringify(messages), {
-    access: "private",
+    access: "public",
     token: blobToken(),
     addRandomSuffix: false,
     allowOverwrite: true,
