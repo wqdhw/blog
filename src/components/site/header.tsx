@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { siteConfig } from "@/site.config";
+import { StyleToggle } from "@/components/site/style-toggle";
 import { cn } from "@/lib/cn";
 
 const NAV = [
@@ -87,6 +88,10 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
           })}
         </nav>
 
+        <div className="hidden sm:block">
+          <StyleToggle />
+        </div>
+
         <button
           type="button"
           aria-label="打开菜单"
@@ -129,6 +134,9 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
               </Link>
             ))}
           </nav>
+          <div className="px-6" onClick={() => setOpen(false)}>
+            <StyleToggle />
+          </div>
           <p className="mt-auto px-6 pb-10 text-sm text-faint">{siteConfig.description}</p>
         </div>
       )}

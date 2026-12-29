@@ -87,7 +87,7 @@ export function ArticleRow({ post, priority }: { post: PostListItem; priority?: 
         <PostMeta post={post} location={post.locationOverview ? post.location : null} className="mt-3" />
       </div>
       {post.cover?.thumbUrl && (
-        <div className="w-24 shrink-0 overflow-hidden rounded-2xl bg-border/40 sm:w-56">
+        <div className="photo-frame w-24 shrink-0 overflow-hidden rounded-2xl bg-border/40 sm:w-56">
           <Thumb
             item={post.cover}
             sizes="(min-width: 640px) 224px, 96px"

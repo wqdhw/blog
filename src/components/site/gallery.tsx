@@ -74,7 +74,7 @@ export function Gallery({ items, sizes }: { items: MediaItem[]; sizes?: string }
             <button
               type="button"
               onClick={() => show(i)}
-              className="group relative block aspect-[4/3] w-full overflow-hidden rounded-xl bg-border/40 sm:rounded-2xl"
+              className="group photo-pad relative block aspect-[4/3] w-full overflow-hidden rounded-xl bg-border/40 sm:rounded-2xl"
               aria-label={`查看第 ${i + 1} 张：${item.caption ?? item.alt}`}
             >
               {item.thumbUrl ? (

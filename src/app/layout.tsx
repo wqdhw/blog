@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/noto-serif-sc";
 import "@fontsource-variable/caveat";
+import "lxgw-wenkai-screen-webfont/lxgwwenkaiscreen.css";
 import "./globals.css";
 import { SiteFooter } from "@/components/site/footer";
 import { siteConfig } from "@/site.config";
@@ -25,11 +26,19 @@ export const viewport: Viewport = {
   ],
 };
 
+/** 在页面绘制前恢复用户选的风格并设置深色 class，避免闪烁。 */
+const BOOT_STYLE = `try{
+  var t=localStorage.getItem("blog-style");
+  if(t==="zine"){document.documentElement.dataset.theme="zine"}
+  else{document.documentElement.classList.toggle("dark",matchMedia("(prefers-color-scheme: dark)").matches)}
+}catch(e){}`;
+
 /** 页头由每个页面自己放（首页要叠在封面图上），页脚统一放在这里。 */
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="zh-CN">
       <body className="flex min-h-dvh flex-col">
+        <script dangerouslySetInnerHTML={{ __html: BOOT_STYLE }} />
         {children}
         <SiteFooter />
       </body>

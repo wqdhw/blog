@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { StyleToggle } from "@/components/site/style-toggle";
 import { siteConfig } from "@/site.config";
 import { getStats } from "@/lib/content";
 
@@ -75,7 +76,10 @@ export async function SiteFooter() {
             © {new Date().getFullYear()} {siteConfig.title}
             {siteConfig.author ? ` · ${siteConfig.author}` : ""}
           </span>
-          <span>用 Next.js 构建</span>
+          <span className="inline-flex items-center gap-4">
+            <StyleToggle className="border-white/25 text-white/60 hover:border-white hover:text-white" />
+            用 Next.js 构建
+          </span>
         </div>
       </div>
     </footer>

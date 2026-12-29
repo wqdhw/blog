@@ -14,7 +14,7 @@ export function MediaCard({ post, priority, sizes }: { post: PostListItem; prior
     .filter(Boolean)
     .join(" · ");
   return (
-    <Link href={postHref(post.slug)} className="group block" aria-label={post.title}>
+    <Link href={postHref(post.slug)} className="group photo-frame block" aria-label={post.title}>
       <div className="relative aspect-[4/3] overflow-hidden rounded-2xl bg-border/40">
         {post.cover?.thumbUrl ? (
           <Thumb

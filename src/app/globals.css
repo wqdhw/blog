@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* 深色模式由 class 驱动（layout 里的内联脚本按系统偏好设置 .dark）：
+   这样「灵感手账」风格可以强制纸白外观，不被系统深色干扰 */
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ---------- 设计变量（参考 MiniMax：纯白底、近黑文字、珊瑚红到橙的渐变） ---------- */
 :root {
   --background: #ffffff;
@@ -15,22 +19,46 @@
   --pre-fg: #f2f2f2;
   /* 页脚和深色区块的黑，不随深浅模式变化 */
   --ink: #0a0a0b;
+  /* 字体栈放变量里，风格切换时整体替换 */
+  --font-sans-stack: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
+    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  --font-serif-stack: "Noto Serif SC Variable", "Songti SC", "STSong", "Noto Serif CJK SC",
+    "Source Han Serif SC", serif;
+  --font-script-stack: "Caveat Variable", "Segoe Script", "Bradley Hand", cursive;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0b0b0b;
-    --foreground: #f3f3f3;
-    --muted: #a6a6a6;
-    --faint: #6e6e6e;
-    --border: #242424;
-    --card: #151515;
-    --accent: #ff6b81;
-    --accent-soft: #2a1218;
-    --code-bg: #1b1b1b;
-    --pre-bg: #0d0d0d;
-    --pre-fg: #e8e8e8;
-  }
+.dark {
+  --background: #0b0b0b;
+  --foreground: #f3f3f3;
+  --muted: #a6a6a6;
+  --faint: #6e6e6e;
+  --border: #242424;
+  --card: #151515;
+  --accent: #ff6b81;
+  --accent-soft: #2a1218;
+  --code-bg: #1b1b1b;
+  --pre-bg: #0d0d0d;
+  --pre-fg: #e8e8e8;
+  color-scheme: dark;
+}
+
+/* ---------- 「灵感手账」风格（参考喜茶官网：纸白底、手写体标题、拍立得照片、涂鸦点缀） ---------- */
+/* 属性选择器的优先级高于 .dark 和 :root，所以无论系统深浅，手账风都是纸白 */
+html[data-theme="zine"] {
+  color-scheme: light;
+  --background: #faf9f5;
+  --foreground: #1c1917;
+  --muted: #57534e;
+  --faint: #a29d95;
+  --border: #e5e1d8;
+  --card: #ffffff;
+  --accent: #2f9d63;
+  --accent-soft: #e8f5ee;
+  --code-bg: #f1efe9;
+  --ink: #16130f;
+  /* 标题和手写标签换霞鹜文楷（开源手写风楷体，按需分块加载） */
+  --font-serif-stack: "LXGW WenKai Screen", "Noto Serif SC Variable", "Songti SC", serif;
+  --font-script-stack: "LXGW WenKai Screen", "Caveat Variable", cursive;
 }
 
 @theme inline {
@@ -43,11 +71,9 @@
   --color-accent: var(--accent);
   --color-accent-soft: var(--accent-soft);
   --color-ink: var(--ink);
-  --font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
-    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-  --font-serif: "Noto Serif SC Variable", "Songti SC", "STSong", "Noto Serif CJK SC",
-    "Source Han Serif SC", serif;
-  --font-script: "Caveat Variable", "Segoe Script", "Bradley Hand", cursive;
+  --font-sans: var(--font-sans-stack);
+  --font-serif: var(--font-serif-stack);
+  --font-script: var(--font-script-stack);
   --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Menlo, Consolas, "Liberation Mono",
     monospace;
 }
@@ -58,16 +84,11 @@ html {
   scrollbar-gutter: stable;
   -webkit-text-size-adjust: 100%;
 }
-@media (prefers-color-scheme: dark) {
-  html {
-    color-scheme: dark;
-  }
-}
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-sans);
+  font-family: var(--font-sans-stack);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -271,4 +292,60 @@ body {
 }
 .hljs-strong {
   font-weight: 700;
+}
+
+/* ---------- 「灵感手账」风格的专属细节 ---------- */
+/* 拍立得照片卡：轻微倾斜 + 白边投影，网格里隔张反向倾斜 */
+[data-theme="zine"] .photo-frame {
+  border-radius: 16px;
+  box-shadow:
+    0 1px 2px rgba(28, 25, 23, 0.07),
+    0 14px 30px rgba(28, 25, 23, 0.13);
+  transform: rotate(-0.6deg);
+  transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+[data-theme="zine"] .photo-frame:nth-child(even) {
+  transform: rotate(0.6deg);
+}
+[data-theme="zine"] .photo-frame:hover {
+  transform: rotate(0deg) scale(1.01);
+}
+
+/* 宝丽来厚白边：纯照片元素（画廊大格、正文配图） */
+[data-theme="zine"] .photo-pad {
+  background: #fff;
+  padding: 5px 5px 16px;
+  border-radius: 6px;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  box-shadow:
+    0 1px 3px rgba(28, 25, 23, 0.1),
+    0 10px 24px rgba(28, 25, 23, 0.12);
+}
+[data-theme="zine"] .photo-pad img {
+  border-radius: 2px;
+}
+[data-theme="zine"] .prose-blog img {
+  background: #fff;
+  padding: 5px 5px 16px;
+  border-radius: 6px;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+  box-shadow:
+    0 1px 3px rgba(28, 25, 23, 0.1),
+    0 10px 24px rgba(28, 25, 23, 0.12);
+}
+
+/* 手写英文小标签带一道波浪线，像用彩笔画出来的 */
+[data-theme="zine"] .font-script {
+  text-decoration: underline;
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  text-underline-offset: 8px;
+}
+
+/* 正文链接换成手账里常见的「下划线 + 墨绿笔迹」感 */
+[data-theme="zine"] .prose-blog a {
+  text-decoration-thickness: 1.5px;
 }
