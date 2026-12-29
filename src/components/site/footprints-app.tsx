@@ -14,8 +14,9 @@ const TOTAL = CHINA_PROVINCES.filter((p) => p.name !== SOUTH_SEA).length;
 type MapView = "domestic" | "overseas";
 
 /**
- * 足迹：一块可以左右滑的地图舞台 —— 默认国内（中国地图，省份点亮，点省份下钻到市），
- * 往右滑翻到海外（世界地图，去过国家点亮，点国家下钻）。
+ * 足迹：一块可以左右滑的地图舞台 —— 左边国内（中国地图，省份点亮，点省份下钻到市），
+ * 右边海外（世界地图，去过国家点亮，点国家下钻），往左滑翻到海外。
+ * 海外地图可以一键聚焦放大到点亮的国家，再一键切回全球。
  * 点亮状态由发布内容的地址自动算出，不需要手动编辑。
  */
 export function FootprintsApp({ items }: { items: PostListItem[] }) {
@@ -23,6 +24,8 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
   const [selectedProvince, setProvince] = useState<string | null>(null);
   const [selectedCity, setCity] = useState<string | null>(null);
   const [selectedCountry, setCountry] = useState<string | null>(null);
+  /** 海外地图是否聚焦到点亮的国家 */
+  const [focused, setFocused] = useState(false);
   /** 触摸起点：滑动翻页用 */
   const touchStart = useRef<{ x: number; y: number } | null>(null);
 
@@ -55,7 +58,47 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
     [overseas, selectedCountry],
   );
 
-  /** 页面顺序是 [海外 | 国内]：右滑（手指向右）露出左边的海外页，左滑回到国内 */
+  /** 聚焦时的 viewBox：点亮国家路径数字的包围盒，四周留点余量，并保证最小范围 */
+  const focusViewBox = useMemo(() => {
+    if (!focused || overseasCountries.length === 0) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const c of WORLD_COUNTRIES) {
+      if (!overseasCountries.includes(worldCountryZh(c.name))) continue;
+      const nums = c.path.match(/-?\d+(?:\.\d+)?/g);
+      if (!nums) continue;
+      for (let i = 0; i + 1 < nums.length; i += 2) {
+        const x = Number(nums[i]);
+        const y = Number(nums[i + 1]);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (!Number.isFinite(minX)) return null;
+    const pad = 25;
+    let x0 = minX - pad;
+    let y0 = minY - pad;
+    let w = maxX - minX + pad * 2;
+    let h = maxY - minY + pad * 2;
+    // 单个小国家时别放得过大
+    const minW = 160;
+    const minH = 80;
+    if (w < minW) {
+      x0 = (minX + maxX) / 2 - minW / 2;
+      w = minW;
+    }
+    if (h < minH) {
+      y0 = (minY + maxY) / 2 - minH / 2;
+      h = minH;
+    }
+    return `${x0.toFixed(1)} ${y0.toFixed(1)} ${w.toFixed(1)} ${h.toFixed(1)}`;
+  }, [focused, overseasCountries]);
+
+  /** 页面顺序是 [国内 | 海外]：往左滑露出右边的海外页，往右滑回国内 */
   function onTouchStart(e: TouchEvent<HTMLDivElement>) {
     const t = e.touches[0];
     touchStart.current = { x: t.clientX, y: t.clientY };
@@ -69,8 +112,8 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
     const dy = t.clientY - start.y;
     // 横向滑够 48px 且明显比纵向大才算翻页，不干扰正常上下滚动
     if (Math.abs(dx) < 48 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-    if (dx > 0 && view === "domestic") setView("overseas");
-    else if (dx < 0 && view === "overseas") setView("domestic");
+    if (dx < 0 && view === "domestic") setView("overseas");
+    else if (dx > 0 && view === "overseas") setView("domestic");
   }
 
   return (
@@ -88,15 +131,15 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
             </>
           )}
         </p>
-        <p className="mt-2 text-xs text-faint">足迹由发布照片和视频时选的地点自动点亮 · 地图左右滑一滑，翻到海外</p>
+        <p className="mt-2 text-xs text-faint">足迹由发布照片和视频时选的地点自动点亮 · 地图往左滑，翻到海外</p>
       </div>
 
-      {/* 切换标签（桌面端点这里；手机上直接滑地图） */}
+      {/* 切换标签（桌面端点这里；手机上直接滑地图），顺序和页面对应：国内在左、海外在右 */}
       <div className="mt-6 flex justify-center gap-2">
         {(
           [
-            { key: "overseas", label: "海外", icon: "🌍" },
             { key: "domestic", label: "国内", icon: "🇨🇳" },
+            { key: "overseas", label: "海外", icon: "🌍" },
           ] as { key: MapView; label: string; icon: string }[]
         ).map((tab) => (
           <button
@@ -115,46 +158,14 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
         ))}
       </div>
 
-      {/* 地图舞台：[海外世界地图 | 国内中国地图]，左右滑动翻页 */}
+      {/* 地图舞台：[国内中国地图 | 海外世界地图]，左右滑动翻页 */}
       <div className="mt-4 overflow-hidden rounded-3xl border border-border bg-card" onTouchStart={onTouchStart} onTouchEnd={onTouchEnd}>
         <div
           className={cn(
             "flex w-[200%] transition-transform duration-300 ease-out",
-            view === "domestic" ? "-translate-x-1/2" : "translate-x-0",
+            view === "overseas" ? "-translate-x-1/2" : "translate-x-0",
           )}
         >
-          {/* 海外页：世界地图 */}
-          <div className="w-1/2 shrink-0 p-3 sm:p-6">
-            <svg
-              viewBox={WORLD_VIEWBOX}
-              role="group"
-              aria-label="世界地图：亮色的国家是去过的地方，点国家下钻"
-              className="mx-auto block h-auto w-full"
-            >
-              {WORLD_COUNTRIES.map((c) => {
-                const zh = worldCountryZh(c.name);
-                const lit = overseasCountries.includes(zh);
-                const isSelected = selectedCountry === zh && lit;
-                return (
-                  <path
-                    key={c.id}
-                    d={c.path}
-                    fill={lit ? "var(--accent)" : "var(--accent-soft)"}
-                    fillOpacity={lit ? 0.85 : 0.55}
-                    fillRule="evenodd"
-                    stroke={isSelected ? "var(--accent)" : lit ? "var(--accent)" : "var(--border)"}
-                    strokeWidth={isSelected ? 1.8 : 0.5}
-                    strokeLinejoin="round"
-                    className={cn("transition-[fill,opacity] duration-300", lit && "cursor-pointer hover:opacity-80")}
-                    onClick={lit ? () => { setCountry(zh); setCity(null); } : undefined}
-                  >
-                  </path>
-                );
-              })}
-            </svg>
-            <p className="mt-2 text-center text-xs text-faint">去过海外的地方会在这里点亮</p>
-          </div>
-
           {/* 国内页：中国地图 */}
           <div className="w-1/2 shrink-0 p-3 sm:p-6">
             <svg
@@ -180,11 +191,58 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
                     strokeLinejoin="round"
                     className={cn("transition-[fill,opacity] duration-300", !isSea && isLit && "cursor-pointer hover:opacity-80")}
                     onClick={!isSea && isLit ? () => { setProvince(p.name); setCity(null); setCountry(null); } : undefined}
-                  >
-                  </path>
+                  />
                 );
               })}
             </svg>
+          </div>
+
+          {/* 海外页：世界地图（垂直居中；聚焦时 viewBox 缩到点亮国家的包围盒） */}
+          <div className="flex w-1/2 shrink-0 flex-col justify-center p-3 sm:p-6">
+            <svg
+              viewBox={focusViewBox ?? WORLD_VIEWBOX}
+              role="group"
+              aria-label="世界地图：亮色的国家是去过的地方，点国家下钻"
+              className="mx-auto block h-auto w-full"
+            >
+              {WORLD_COUNTRIES.map((c) => {
+                const zh = worldCountryZh(c.name);
+                const lit = overseasCountries.includes(zh);
+                const isSelected = selectedCountry === zh && lit;
+                return (
+                  <path
+                    key={c.id}
+                    d={c.path}
+                    fill={lit ? "var(--accent)" : "var(--accent-soft)"}
+                    fillOpacity={lit ? 0.85 : 0.55}
+                    fillRule="evenodd"
+                    stroke={isSelected ? "var(--accent)" : lit ? "var(--accent)" : "var(--border)"}
+                    strokeWidth={isSelected ? 1.6 : 0.4}
+                    strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke"
+                    className={cn("transition-[fill,opacity] duration-300", lit && "cursor-pointer hover:opacity-80")}
+                    onClick={lit ? () => { setCountry(zh); setCity(null); } : undefined}
+                  />
+                );
+              })}
+            </svg>
+            <p className="mt-2 text-center text-xs text-faint">去过海外的地方会在这里点亮</p>
+            {overseasCountries.length > 0 && (
+              <div className="mt-2 text-center">
+                <button
+                  type="button"
+                  onClick={() => setFocused((f) => !f)}
+                  aria-pressed={focused}
+                  className={cn(
+                    "inline-flex min-h-8 items-center gap-1.5 rounded-full border px-4 text-xs transition",
+                    focused ? "border-accent bg-accent-soft font-semibold text-accent" : "border-border text-muted hover:border-accent hover:text-accent",
+                  )}
+                >
+                  <span aria-hidden="true">{focused ? "🌐" : "🔍"}</span>
+                  {focused ? "看整个世界" : "聚焦去过的地方"}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>
