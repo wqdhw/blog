@@ -22,7 +22,7 @@
  *
  * 整个流程不经过 GitHub。
  */
-import { directPublicUrl, presignPutUrl, s3ConfigAvailable, storageCopy, storageDel, storageGet, storageGetJson, storageList, storagePut, storagePutText, type StorageEntry } from "@/lib/storage";
+import { directPublicUrl, presignPutUrl, s3ConfigAvailable, storageDel, storageGet, storageGetJson, storageList, storagePut, storagePutText, type StorageEntry } from "@/lib/storage";
 import { revalidatePath } from "next/cache";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { citiesOf, PROVINCE_NAMES } from "@/lib/china-regions";
@@ -408,7 +408,7 @@ export async function POST(req: Request) {
       if (!postEntry) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
       const post = await storageGetJson<{ uploadId?: unknown }>(postEntry.pathname);
       const media = await listMediaOf(slugFromBody);
-      const extra: string[] = [];
+      let extra: string[] = [];
       if (post && typeof post.uploadId === "string" && post.uploadId) {
         const uploads = await storageList(`uploads/${post.uploadId}/`, 1000);
         extra = uploads.map((e) => e.pathname);
