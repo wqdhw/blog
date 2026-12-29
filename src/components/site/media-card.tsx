@@ -2,25 +2,24 @@ import Link from "next/link";
 import type { PostListItem } from "@/lib/content-types";
 import { postHref } from "@/lib/content";
 import { formatDate } from "@/lib/format";
+import { CameraDoodle } from "./hero";
 import { LocationChip } from "./article-list";
 import { Thumb } from "./pic";
 
-/** 无封面帧的视频：深色底 + 播放按钮 + 光斑，比文字占位体面。 */
+/** 无封面帧的视频：纸面 + 手绘相机 + 播放按钮，和手账风一个气质。 */
 function VideoCoverFallback() {
   return (
-    <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden bg-gradient-to-br from-[#26262e] via-[#1c1c22] to-[#14141a]">
+    <div className="relative flex h-full w-full flex-col items-center justify-center gap-2 overflow-hidden bg-[#faf9f5]">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-60"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 78% 18%, rgba(255,99,92,0.35), transparent 55%), radial-gradient(circle at 15% 85%, rgba(47,157,99,0.3), transparent 55%)",
-        }}
+        className="pointer-events-none absolute inset-0 opacity-40"
+        style={{ backgroundImage: "radial-gradient(rgba(28,25,23,0.07) 1.5px, transparent 1.5px)", backgroundSize: "24px 24px" }}
       />
-      <span className="relative flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/50 bg-white/10 text-white">
-        <span aria-hidden="true" className="ml-0.5 text-lg">▶</span>
+      <CameraDoodle className="relative h-12 w-auto text-foreground/75" />
+      <span className="relative flex h-10 w-10 items-center justify-center rounded-full border-2 border-accent/60 bg-accent-soft text-accent">
+        <span aria-hidden="true" className="ml-0.5 text-sm">▶</span>
       </span>
-      <span className="relative text-xs font-medium text-white/70">视频</span>
+      <span className="relative font-serif text-sm text-muted">视频</span>
     </div>
   );
 }

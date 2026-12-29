@@ -16,6 +16,7 @@
  *   - 最多保留 300 条，超出丢最旧的
  */
 import { del, list, put } from "@vercel/blob";
+import { maskProfanity } from "@/lib/profanity";
 
 export const runtime = "edge";
 
@@ -109,10 +110,13 @@ export async function POST(request: Request) {
   if (typeof body.website === "string" && body.website.trim() !== "") {
     return json({ error: "留言没有发出去" }, 400);
   }
-  const name = typeof body.name === "string" ? body.name.trim() : "";
-  const message = typeof body.message === "string" ? body.message.trim() : "";
-  if (!name || name.length > 20) return json({ error: "昵称要 1～20 个字" }, 400);
-  if (!message || message.length > 500) return json({ error: "留言要 1～500 个字" }, 400);
+  const rawName = typeof body.name === "string" ? body.name.trim() : "";
+  const rawMessage = typeof body.message === "string" ? body.message.trim() : "";
+  if (!rawName || rawName.length > 20) return json({ error: "昵称要 1～20 个字" }, 400);
+  if (!rawMessage || rawMessage.length > 500) return json({ error: "留言要 1～500 个字" }, 400);
+  // 脏话自动打码成 ＊，其余内容照常发布
+  const name = maskProfanity(rawName).text;
+  const message = maskProfanity(rawMessage).text;
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     return json({ error: "服务器还没配置对象存储" }, 500);
   }

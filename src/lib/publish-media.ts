@@ -305,72 +305,140 @@ export async function grabPoster(file: Blob): Promise<ProcessedImage> {
   }
 }
 
-/** 抽帧失败时的保底封面：现画一张设计感的插画（深色底 + 双色光斑 + 波点 + 播放按钮 + 手绘星星），
- * 保证视频在列表里永远有体面的封面，而不是问号或文字占位。 */
+/** 抽帧失败时的保底封面：手绘风格的插画（纸面 + 手绘相机 + 播放镜头 + 涂鸦星星），
+ * 和整个手账风的气质一致，保证视频在列表里永远有体面的封面。 */
 export async function makeVideoFallbackPoster(): Promise<ProcessedImage> {
   const canvas = document.createElement("canvas");
   canvas.width = 1600;
   canvas.height = 900;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("浏览器不支持画布");
-  // 深色底
-  ctx.fillStyle = "#1c1c22";
+
+  // 纸面底色 + 稀疏波点
+  ctx.fillStyle = "#faf9f5";
   ctx.fillRect(0, 0, 1600, 900);
-  // 右上珊瑚色光斑、左下茶绿色光斑（呼应两种风格的主题色）
-  let glow = ctx.createRadialGradient(1240, 220, 60, 1240, 220, 720);
-  glow.addColorStop(0, "rgba(255, 99, 92, 0.5)");
-  glow.addColorStop(1, "rgba(255, 99, 92, 0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 1600, 900);
-  glow = ctx.createRadialGradient(280, 740, 40, 280, 740, 640);
-  glow.addColorStop(0, "rgba(47, 157, 99, 0.42)");
-  glow.addColorStop(1, "rgba(47, 157, 99, 0)");
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, 1600, 900);
-  // 稀疏波点
-  ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
-  for (let y = 40; y < 900; y += 90) {
-    for (let x = 40 + ((y / 90) % 2) * 45; x < 1600; x += 90) {
+  ctx.fillStyle = "rgba(28, 25, 23, 0.05)";
+  for (let y = 46; y < 900; y += 96) {
+    for (let x = 46 + ((y / 96) % 2) * 48; x < 1600; x += 96) {
       ctx.beginPath();
       ctx.arc(x, y, 5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
-  // 手绘感的星星
-  const star = (cx: number, cy: number, r: number) => {
+
+  // 手绘线条：带一点抖动的圆，看起来是笔画出来的
+  const ink = "#1c1917";
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  const wobblyCircle = (cx: number, cy: number, r: number, lineWidth: number, color: string, seed = 1) => {
+    let n = seed;
+    const rnd = () => ((n = (n * 16807) % 2147483647) / 2147483647);
+    ctx.beginPath();
+    const steps = 64;
+    for (let i = 0; i <= steps; i++) {
+      const a = (Math.PI * 2 * i) / steps;
+      const rr = r + (rnd() - 0.5) * r * 0.05;
+      const x = cx + Math.cos(a) * rr;
+      const y = cy + Math.sin(a) * rr;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.lineWidth = lineWidth;
+    ctx.strokeStyle = color;
+    ctx.stroke();
+  };
+
+  // 相机机身（圆角手绘矩形，白底）
+  const body = (x0: number, y0: number, x1: number, y1: number, r: number, seed: number) => {
+    let n = seed;
+    const rnd = () => ((n = (n * 16807) % 2147483647) / 2147483647);
+    const jitter = () => (rnd() - 0.5) * 5;
+    ctx.lineWidth = 11;
+    ctx.beginPath();
+    ctx.moveTo(x0 + r + jitter(), y0 + jitter());
+    ctx.lineTo(x1 - r + jitter(), y0 + jitter());
+    ctx.quadraticCurveTo(x1 + jitter(), y0 + jitter(), x1 + jitter(), y0 + r + jitter());
+    ctx.lineTo(x1 + jitter(), y1 - r + jitter());
+    ctx.quadraticCurveTo(x1 + jitter(), y1 + jitter(), x1 - r + jitter(), y1 + jitter());
+    ctx.lineTo(x0 + r + jitter(), y1 + jitter());
+    ctx.quadraticCurveTo(x0 + jitter(), y1 + jitter(), x0 + jitter(), y1 - r + jitter());
+    ctx.lineTo(x0 + jitter(), y0 + r + jitter());
+    ctx.quadraticCurveTo(x0 + jitter(), y0 + jitter(), x0 + r + jitter(), y0 + jitter());
+    ctx.closePath();
+    ctx.fillStyle = "#ffffff";
+    ctx.fill();
+    ctx.stroke();
+  };
+  ctx.strokeStyle = ink;
+  body(430, 250, 1170, 640, 70, 7);
+  // 机顶取景器小块
+  ctx.lineWidth = 10;
+  ctx.strokeRect(660, 190, 220, 62);
+  // 镜头：外圈墨色 + 内圈茶绿，播放三角画在镜头里（相机即播放器）
+  wobblyCircle(800, 445, 150, 11, ink, 11);
+  wobblyCircle(800, 445, 92, 9, "#2f9d63", 23);
+  ctx.fillStyle = "#2f9d63";
+  ctx.beginPath();
+  ctx.moveTo(768, 385);
+  ctx.lineTo(768, 505);
+  ctx.lineTo(872, 445);
+  ctx.closePath();
+  ctx.fill();
+  // 快门键
+  ctx.beginPath();
+  ctx.arc(1100, 218, 26, 0, Math.PI * 2);
+  ctx.stroke();
+  // 左右背带
+  ctx.lineWidth = 9;
+  ctx.beginPath();
+  ctx.moveTo(452, 282);
+  ctx.bezierCurveTo(330, 200, 300, 120, 360, 60);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(1148, 282);
+  ctx.bezierCurveTo(1270, 200, 1300, 120, 1240, 60);
+  ctx.stroke();
+
+  // 手绘星星（茶绿 + 珊瑚点缀）
+  const star = (cx: number, cy: number, r: number, color: string) => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 7;
     ctx.beginPath();
     for (let i = 0; i < 8; i++) {
-      const rad = (Math.PI / 4) * i;
+      const a = (Math.PI / 4) * i;
       const dist = i % 2 === 0 ? r : r * 0.42;
-      const x = cx + Math.cos(rad) * dist;
-      const y = cy + Math.sin(rad) * dist;
+      const x = cx + Math.cos(a) * dist;
+      const y = cy + Math.sin(a) * dist;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     }
     ctx.closePath();
     ctx.stroke();
   };
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
-  ctx.lineWidth = 4;
-  ctx.lineJoin = "round";
-  star(330, 230, 34);
-  star(1290, 690, 26);
-  star(1420, 330, 18);
-  // 中央播放按钮
-  ctx.beginPath();
-  ctx.arc(800, 450, 130, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
-  ctx.fill();
-  ctx.lineWidth = 7;
-  ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(758, 372);
-  ctx.lineTo(758, 528);
-  ctx.lineTo(892, 450);
-  ctx.closePath();
-  ctx.fillStyle = "#ffffff";
-  ctx.fill();
+  star(1330, 520, 40, "#2f9d63");
+  star(240, 480, 30, "#ff6b5e");
+  star(1440, 240, 22, "#ff6b5e");
+  star(180, 180, 22, "#2f9d63");
+
+  // 手写体「视频」（页面已加载霞鹜文楷）+ 手绘波浪下划线
+  try {
+    await document.fonts.load('96px "LXGW WenKai Screen"', "视频");
+    ctx.fillStyle = ink;
+    ctx.font = '96px "LXGW WenKai Screen", serif';
+    ctx.textAlign = "center";
+    ctx.fillText("视 频", 800, 812);
+    ctx.strokeStyle = "#2f9d63";
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(640, 842);
+    for (let x = 640; x <= 960; x += 8) {
+      ctx.lineTo(x, 842 + Math.sin((x - 640) / 26) * 7);
+    }
+    ctx.stroke();
+  } catch {
+    // 手写字体没就绪就不写字，画面依旧成立
+  }
+
   const blob = await canvasToJpeg(canvas);
   return { blob, ext: ".jpg", width: canvas.width, height: canvas.height };
 }

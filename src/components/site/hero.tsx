@@ -5,8 +5,8 @@ import { formatDate } from "@/lib/format";
 import { siteConfig } from "@/site.config";
 import { Display } from "./pic";
 
-/** 手绘感的小相机涂鸦：手账风开场用。 */
-function CameraDoodle({ className }: { className?: string }) {
+/** 手绘感的小相机涂鸦：手账风开场和视频占位卡共用。 */
+export function CameraDoodle({ className }: { className?: string }) {
   return (
     <svg
       viewBox="0 0 120 84"
