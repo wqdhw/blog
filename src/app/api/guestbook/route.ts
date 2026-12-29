@@ -38,7 +38,9 @@ const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
 async function readMessages(): Promise<Message[]> {
   const { blobs } = await list({ prefix: FILE, limit: 1, token: blobToken() });
   if (blobs.length === 0) return [];
-  const res = await fetch(blobs[0].url, { cache: "no-store" });
+  // 加时间戳穿透对象存储 CDN 的缓存：留言是互动数据，宁可每次回源也要读到最新
+  const bust = blobs[0].url.includes("?") ? "&" : "?";
+  const res = await fetch(`${blobs[0].url}${bust}t=${Date.now()}`, { cache: "no-store" });
   const data = (await res.json().catch(() => null)) as Message[] | null;
   return Array.isArray(data) ? data : [];
 }
@@ -110,9 +112,10 @@ export async function POST(request: Request) {
       time: new Date().toISOString(),
       ipHash,
     };
-    await writeMessages([...messages, next].slice(-MAX_KEEP));
-    const all = await readMessages();
-    return json({ messages: all.slice().reverse().map(publicOf) });
+    const updated = [...messages, next].slice(-MAX_KEEP);
+    await writeMessages(updated);
+    // 直接返回计算结果：刚写完就重读会撞上对象存储 CDN 的短暂旧缓存
+    return json({ messages: updated.slice().reverse().map(publicOf) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `留言写入失败：${message.slice(0, 160)}` }, 500);
