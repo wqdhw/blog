@@ -266,20 +266,25 @@ export async function storageList(prefix: string, limit = 1000): Promise<Storage
   return blobs.map((b) => ({ pathname: b.pathname, url: b.url, uploadedAt: new Date(b.uploadedAt) }));
 }
 
-/** S3 服务端复制：把直传上来的文件挪到正式位置（数据不经过服务器）。 */
+/** S3 服务端复制：把直传上来的文件挪到正式位置（数据不经过服务器）。
+ * x-amz-copy-source 的格式各实现有差异（/桶/文件 vs 桶/文件），两种都试。 */
 export async function storageCopy(fromPath: string, toPath: string): Promise<void> {
   const config = s3Config();
   if (!config) throw new Error("存储未配置复制能力");
   const bucketName = config.base.split("/").pop() ?? "";
-  const source = `/${bucketName}/${fromPath.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
-  const res = await config.client.fetch(`${config.base}/${toPath.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`, {
-    method: "PUT",
-    headers: { "x-amz-copy-source": source },
-  });
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(`存储复制失败：HTTP ${res.status} ${detail.slice(0, 160)}`);
+  const encodedFrom = fromPath.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+  const encodedTo = toPath.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+  const sources = [`/${bucketName}/${encodedFrom}`, `${bucketName}/${encodedFrom}`];
+  let lastError = "";
+  for (const source of sources) {
+    const res = await config.client.fetch(`${config.base}/${encodedTo}`, {
+      method: "PUT",
+      headers: { "x-amz-copy-source": source },
+    });
+    if (res.ok) return;
+    lastError = `HTTP ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`;
   }
+  throw new Error(`存储复制失败：${lastError}`);
 }
 
 export async function storageDel(pathnames: string[]): Promise<void> {
