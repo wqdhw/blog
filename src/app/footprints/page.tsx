@@ -23,8 +23,10 @@ export default async function FootprintsPage() {
       videoCount: p.videoCount,
       draft: p.draft,
       location: p.location,
+      locationScope: p.locationScope,
       locationProvince: p.locationProvince,
       locationCity: p.locationCity,
+      locationCountry: p.locationCountry,
       locationOverview: p.locationOverview,
     }));
 

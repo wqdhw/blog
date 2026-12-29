@@ -16,9 +16,14 @@ export type PostMedia = {
   kind?: "image" | "video";
 };
 
-/** 拍摄地点：省/市/具体位置 + 在哪里显示（足迹按省市点亮） */
+/** 拍摄地点：省/市/具体位置 + 在哪里显示（足迹按省市点亮）；
+ * 海外内容用 country/city，不带 province。 */
 export type PostLocation = {
-  province: string;
+  scope?: "domestic" | "overseas";
+  /** 国内省份（海外时不填） */
+  province?: string;
+  /** 海外国家 */
+  country?: string;
   city?: string | null;
   specific?: string | null;
   /** 展示文字（省 · 市 · 具体位置），buildPost 写进文件头 */
@@ -56,7 +61,14 @@ export function buildPost(post: {
     `tags: [${post.tags.map(q).join(", ")}]`,
     post.summary ? `summary: ${q(post.summary)}` : null,
     post.kind ? `kind: ${q(post.kind)}` : null,
-    post.location ? `location: ${q(post.location.text ?? [post.location.province, post.location.city, post.location.specific].filter(Boolean).join(" · "))}` : null,
+    post.location
+      ? `location: ${q(
+          post.location.text ??
+            (post.location.scope === "overseas"
+              ? [post.location.country, post.location.city, post.location.specific].filter(Boolean).join(" · ")
+              : [post.location.province, post.location.city, post.location.specific].filter(Boolean).join(" · ")),
+        )}`
+      : null,
     post.location ? `locationDetail: ${post.location.detail}` : null,
     post.location ? `locationOverview: ${post.location.overview}` : null,
     ...(post.steps && post.steps.length > 0

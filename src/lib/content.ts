@@ -484,8 +484,10 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
     featured: asBool(raw.featured) ?? false,
     draft: asBool(raw.draft) ?? false,
     location,
+    locationScope: "domestic" as const,
     locationProvince: (location && matchRegionFromText(location)?.province) ?? null,
     locationCity: (location && matchRegionFromText(location)?.city) ?? null,
+    locationCountry: null,
     locationSpecific: null,
     locationDetail: asBool(raw.locationDetail) ?? true,
     locationOverview: asBool(raw.locationOverview) ?? false,
@@ -520,7 +522,7 @@ type RemotePostJson = {
   tags?: string[];
   summary?: string | null;
   kind?: string;
-  location?: { text?: string; province?: string; city?: string; specific?: string; detail?: boolean; overview?: boolean } | null;
+  location?: { text?: string; scope?: string; province?: string; city?: string; country?: string; specific?: string; detail?: boolean; overview?: boolean } | null;
   media?: RemoteMediaJson[];
   steps?: { text?: string; photo?: { src?: string; thumb?: string; small?: string; blur?: string | null; width?: number | null; height?: number | null } | null }[];
 };
@@ -539,8 +541,10 @@ function mediaProxyUrl(blobUrl: string): string {
  */
 function resolveLocation(raw: RemotePostJson["location"]): {
   text: string;
+  scope: "domestic" | "overseas";
   province: string | null;
   city: string | null;
+  country: string | null;
   specific: string | null;
   detail: boolean;
   overview: boolean;
@@ -550,6 +554,23 @@ function resolveLocation(raw: RemotePostJson["location"]): {
   const overview = raw.overview === true;
   const specific = typeof raw.specific === "string" && raw.specific.trim() ? raw.specific.trim() : null;
 
+  // 海外：国家 + 城市（自由文本）
+  const country = typeof raw.country === "string" && raw.country.trim() ? raw.country.trim() : null;
+  if (raw.scope === "overseas" || (country && typeof raw.province !== "string")) {
+    const overseasCity = typeof raw.city === "string" && raw.city.trim() ? raw.city.trim() : null;
+    const parts = [country, overseasCity, specific].filter((v): v is string => !!v);
+    return {
+      text: parts.join(" · ") || country || "",
+      scope: "overseas",
+      province: null,
+      city: overseasCity,
+      country,
+      specific,
+      detail,
+      overview,
+    };
+  }
+
   // 新格式：省/市已是结构化的
   if (typeof raw.province === "string" && raw.province && PROVINCE_NAMES.includes(raw.province)) {
     const province = raw.province;
@@ -557,14 +578,23 @@ function resolveLocation(raw: RemotePostJson["location"]): {
     const cities = citiesOf(province);
     const city = cityRaw && (cities.includes(cityRaw) || cityRaw === province) ? cityRaw : cities.length === 0 ? province : null;
     const parts = [province, city, specific].filter((v): v is string => !!v);
-    return { text: parts.join(" · "), province, city: city ?? null, specific, detail, overview };
+    return { text: parts.join(" · "), scope: "domestic", province, city: city ?? null, country: null, specific, detail, overview };
   }
 
   // 旧格式：从一段文字里解析
   const text = typeof raw.text === "string" ? raw.text.trim() : "";
   if (!text) return null;
   const matched = matchRegionFromText(text);
-  return { text, province: matched?.province ?? null, city: matched?.city ?? null, specific, detail, overview };
+  return {
+    text,
+    scope: matched ? "domestic" : "domestic",
+    province: matched?.province ?? null,
+    city: matched?.city ?? null,
+    country: null,
+    specific,
+    detail,
+    overview,
+  };
 }
 
 function remoteMediaItem(json: RemoteMediaJson, alt: string): MediaItem {
@@ -628,8 +658,10 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     featured: false,
     draft: false,
     location: location?.text ?? null,
+    locationScope: location?.scope ?? "domestic",
     locationProvince: location?.province ?? null,
     locationCity: location?.city ?? null,
+    locationCountry: location?.country ?? null,
     locationSpecific: location?.specific ?? null,
     locationDetail: location?.detail ?? false,
     locationOverview: location?.overview ?? false,
@@ -771,8 +803,8 @@ export const getContent = cache(async (): Promise<BlogContent> => {
 export { postHref, tagHref } from "./urls";
 
 function toListItem(post: Post): PostListItem {
-  const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationProvince, locationCity, locationOverview } = post;
-  return { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationProvince, locationCity, locationOverview };
+  const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationScope, locationProvince, locationCity, locationCountry, locationOverview } = post;
+  return { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationScope, locationProvince, locationCity, locationCountry, locationOverview };
 }
 
 export async function listPosts(

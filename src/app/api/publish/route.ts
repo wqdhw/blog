@@ -91,7 +91,7 @@ type ParsedContent = {
   tags: string[];
   summary: string | null;
   kind: "album" | "recipe";
-  location: { province?: unknown; city?: unknown; specific?: unknown; detail?: unknown; overview?: unknown } | null;
+  location: { scope?: unknown; province?: unknown; city?: unknown; country?: unknown; specific?: unknown; detail?: unknown; overview?: unknown } | null;
   incomingFiles: IncomingFile[];
   incomingMedia: IncomingMedia[];
   incomingSteps: IncomingStep[];
@@ -271,18 +271,23 @@ async function listMediaOf(slug: string): Promise<StorageEntry[]> {
 }
 
 function buildLocationJson(location: ParsedContent["location"]) {
+  const specific = asString(location?.specific);
+  const detail = location?.detail !== false;
+  const overview = location?.overview === true;
+
+  // 海外：国家必填，城市选填
+  if (asString(location?.scope) === "overseas") {
+    const country = asString(location?.country);
+    if (!country) return null;
+    return { scope: "overseas", country, city: asString(location?.city), specific, detail, overview };
+  }
+
+  // 国内：省必填且合法；市：合法城市名，或者直辖市时市=省本身
   const province = asString(location?.province);
   if (!province || !PROVINCE_NAMES.includes(province)) return null;
-  // 市：合法城市名，或者直辖市时市=省本身；填了不在列表里的就当没选
   const cityRaw = asString(location?.city);
   const city = cityRaw && (citiesOf(province).includes(cityRaw) || cityRaw === province) ? cityRaw : citiesOf(province).length === 0 ? province : null;
-  return {
-    province,
-    city,
-    specific: asString(location?.specific),
-    detail: location?.detail !== false,
-    overview: location?.overview === true,
-  };
+  return { scope: "domestic", province, city, specific, detail, overview };
 }
 
 /** 收集 JSON 里引用到的所有地址（完整 URL 和 pathname 都记下），清理孤儿文件用。 */

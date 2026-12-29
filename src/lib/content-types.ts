@@ -53,10 +53,14 @@ export type Post = {
   draft: boolean;
   /** 拍摄地点展示文字（由省市区 + 具体位置拼成） */
   location: string | null;
-  /** 地点省份（足迹点亮用） */
+  /** 地点范围：国内（默认）或海外 */
+  locationScope: "domestic" | "overseas";
+  /** 地点省份（国内足迹点亮用） */
   locationProvince: string | null;
-  /** 地点城市（足迹市级点亮用） */
+  /** 地点城市（国内市级点亮 / 海外城市展示用） */
   locationCity: string | null;
+  /** 海外国家（locationScope: overseas 时有值） */
+  locationCountry: string | null;
   /** 具体位置（手动补充，如「莫愁湖公园」） */
   locationSpecific: string | null;
   /** 详情页显示地点 */
@@ -76,7 +80,7 @@ export type Post = {
 
 export type PostListItem = Pick<
   Post,
-  "slug" | "title" | "summary" | "kind" | "publishedAt" | "tags" | "cover" | "photoCount" | "videoCount" | "draft" | "location" | "locationProvince" | "locationCity" | "locationOverview"
+  "slug" | "title" | "summary" | "kind" | "publishedAt" | "tags" | "cover" | "photoCount" | "videoCount" | "draft" | "location" | "locationScope" | "locationProvince" | "locationCity" | "locationCountry" | "locationOverview"
 >;
 
 export type PageResult<T> = {

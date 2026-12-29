@@ -142,8 +142,11 @@ export function PublishApp() {
   const tags = tagsDraft ?? settings.tags;
   const [summary, setSummary] = useState("");
   /** 拍摄地点：省/市从级联选择器选（EXIF 解析后自动选中），具体位置可手动补充 */
+  const [locScope, setLocScope] = useState<"domestic" | "overseas">("domestic");
   const [locProvince, setLocProvince] = useState("");
   const [locCity, setLocCity] = useState("");
+  const [locCountry, setLocCountry] = useState("");
+  const [locOverseasCity, setLocOverseasCity] = useState("");
   const [locSpecific, setLocSpecific] = useState("");
   const [locDetail, setLocDetail] = useState(true);
   const [locOverview, setLocOverview] = useState(true);
@@ -219,10 +222,11 @@ export function PublishApp() {
       if (taken && (!earliest || taken < earliest)) earliest = taken;
     }
 
-    // 地点：解析出省市后自动选中级联选择器
+    // 地点：解析出省市后自动选中级联选择器（国内）；海外照片没有国内坐标，不影响
     if (geo) {
       const place = await reverseGeocode(geo);
       if (place) {
+        setLocScope("domestic");
         setLocProvince(place.province);
         setLocCity(place.city ?? "");
         setGeoNote(`已从「${geoFile}」解析出 ${place.text}，可以修改`);
@@ -307,8 +311,11 @@ export function PublishApp() {
     setTitle("");
     setTagsDraft(null);
     setSummary("");
+    setLocScope("domestic");
     setLocProvince("");
     setLocCity("");
+    setLocCountry("");
+    setLocOverseasCity("");
     setLocSpecific("");
     setLocDetail(true);
     setLocOverview(true);
@@ -479,6 +486,21 @@ export function PublishApp() {
     }
   }
 
+  /** 拍摄地点 → 服务器载荷（国内：省/市；海外：国家/城市）。 */
+  function locationPayload():
+    | { scope: "domestic"; province: string; city: string | null; specific: string | null; detail: boolean; overview: boolean }
+    | { scope: "overseas"; country: string; city: string | null; specific: string | null; detail: boolean; overview: boolean }
+    | null {
+    if (locScope === "overseas") {
+      const country = locCountry.trim();
+      return country ? { scope: "overseas", country, city: locOverseasCity.trim() || null, specific: locSpecific.trim() || null, detail: locDetail, overview: locOverview } : null;
+    }
+    const province = locProvince.trim();
+    return province
+      ? { scope: "domestic", province, city: locCity.trim() || null, specific: locSpecific.trim() || null, detail: locDetail, overview: locOverview }
+      : null;
+  }
+
   async function publish() {
     const name = title.trim();
     if (!name || running) return;
@@ -581,7 +603,7 @@ export function PublishApp() {
           tags: parseTags(tags),
           summary: summary.trim(),
           media,
-          location: locProvince ? { province: locProvince, city: locCity || null, specific: locSpecific.trim() || null, detail: locDetail, overview: locOverview } : null,
+          location: locationPayload(),
         });
         const result = await publishViaRelay(
           {
@@ -593,7 +615,7 @@ export function PublishApp() {
             tags: parseTags(tags),
             summary: summary.trim(),
             kind: "album",
-            location: locProvince ? { province: locProvince, city: locCity || null, specific: locSpecific.trim() || null, detail: locDetail, overview: locOverview } : null,
+            location: locationPayload(),
             // 视频要标明类型并带上封面帧，否则服务器会把视频文件当成图片；
             // 编辑模式里已有的媒体带 url 引用（不重传）
             media: media.map((m) => ({
@@ -821,48 +843,105 @@ export function PublishApp() {
 
         {mode === "album" && (
         <div className={cn("rounded-2xl border border-border p-4", running && "opacity-60")}>
-          <Field
-            label="拍摄地点"
-            hint={geoNote ?? "选省和市，足迹会自动点亮；具体位置可手动补充"}
-          >
-            {(id) => (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <select
-                  id={id}
-                  aria-label="省份"
-                  value={locProvince}
-                  onChange={(e) => {
-                    setLocProvince(e.target.value);
-                    // 直辖市没有下辖市：市直接跟省一致
-                    setLocCity(citiesOf(e.target.value).length === 0 ? e.target.value : "");
-                  }}
-                  disabled={running}
-                  className={INPUT}
-                >
-                  <option value="">选省份</option>
-                  {PROVINCE_NAMES.map((name) => (
-                    <option key={name} value={name}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="城市"
-                  value={locCity}
-                  onChange={(e) => setLocCity(e.target.value)}
-                  disabled={running || !locProvince || citiesOf(locProvince).length === 0}
-                  className={INPUT}
-                >
-                  <option value="">{citiesOf(locProvince).length === 0 ? "（直辖市不细分）" : "选城市（可不选）"}</option>
-                  {citiesOf(locProvince).map((city) => (
-                    <option key={city} value={city}>
-                      {city}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </Field>
+          {/* 国内 / 海外切换 */}
+          <div role="group" aria-label="地点范围" className="mb-4 flex gap-2">
+            {(
+              [
+                ["domestic", "国内"],
+                ["overseas", "海外"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={locScope === value}
+                disabled={running}
+                onClick={() => setLocScope(value)}
+                className={cn(
+                  "min-h-9 rounded-full border px-4 text-sm transition disabled:opacity-50",
+                  locScope === value ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {locScope === "overseas" ? (
+            <>
+              <Field label="国家 / 地区" hint="自由填写，例如「日本」「泰国」">
+                {(id) => (
+                  <input
+                    id={id}
+                    value={locCountry}
+                    onChange={(e) => setLocCountry(e.target.value)}
+                    placeholder="国家或地区，例如「日本」"
+                    maxLength={40}
+                    disabled={running}
+                    className={INPUT}
+                  />
+                )}
+              </Field>
+              <Field label="城市（可不填）">
+                {(id) => (
+                  <input
+                    id={id}
+                    value={locOverseasCity}
+                    onChange={(e) => setLocOverseasCity(e.target.value)}
+                    placeholder="城市，例如「东京」"
+                    maxLength={40}
+                    disabled={running}
+                    className={cn(INPUT, "mt-3")}
+                  />
+                )}
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field label="省份">
+                {(id) => (
+                  <select
+                    id={id}
+                    aria-label="省份"
+                    value={locProvince}
+                    onChange={(e) => {
+                      setLocProvince(e.target.value);
+                      // 直辖市没有下辖市：市直接跟省一致
+                      setLocCity(citiesOf(e.target.value).length === 0 ? e.target.value : "");
+                    }}
+                    disabled={running}
+                    className={INPUT}
+                  >
+                    <option value="">选省份</option>
+                    {PROVINCE_NAMES.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+              <Field label="城市（可不选）">
+                {(id) => (
+                  <select
+                    id={id}
+                    aria-label="城市"
+                    value={locCity}
+                    onChange={(e) => setLocCity(e.target.value)}
+                    disabled={running || !locProvince || citiesOf(locProvince).length === 0}
+                    className={INPUT}
+                  >
+                    <option value="">{citiesOf(locProvince).length === 0 ? "（直辖市不细分）" : "选城市（可不选）"}</option>
+                    {citiesOf(locProvince).map((city) => (
+                      <option key={city} value={city}>
+                        {city}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </Field>
+            </>
+          )}
           <input
             value={locSpecific}
             onChange={(e) => setLocSpecific(e.target.value)}
