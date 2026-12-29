@@ -39,7 +39,7 @@ const json = (data: Record<string, unknown>, status: number) =>
 
 
 type IncomingFile = { name?: unknown; data?: unknown; chunks?: unknown };
-type IncomingMedia = { kind?: unknown; file?: unknown; url?: unknown; poster?: unknown; posterUrl?: unknown; caption?: unknown };
+type IncomingMedia = { kind?: unknown; file?: unknown; url?: unknown; poster?: unknown; posterUrl?: unknown; caption?: unknown; cover?: unknown };
 type IncomingStep = { text?: unknown; photo?: unknown; photoUrl?: unknown };
 
 type Payload = {
@@ -203,13 +203,14 @@ function buildMediaJson(incomingMedia: IncomingMedia[], urls: Map<string, string
   return incomingMedia
     .map((m) => {
       const caption = asString(m.caption);
+      const isCover = m.cover === true;
       const keepUrl = asString(m.url);
       if (keepUrl) {
         if (m.kind === "video") {
           const posterUrl = asString(m.posterUrl);
-          return { kind: "video", caption, src: posterUrl, videoSrc: keepUrl, thumb: posterUrl, small: posterUrl, blur: null, width: null, height: null };
+          return { kind: "video", caption, cover: isCover, src: posterUrl, videoSrc: keepUrl, thumb: posterUrl, small: posterUrl, blur: null, width: null, height: null };
         }
-        return { kind: "image", caption, src: keepUrl, videoSrc: null, thumb: keepUrl, small: keepUrl, blur: null, original: keepUrl, width: null, height: null };
+        return { kind: "image", caption, cover: isCover, src: keepUrl, videoSrc: null, thumb: keepUrl, small: keepUrl, blur: null, original: keepUrl, width: null, height: null };
       }
       const file = asString(m.file);
       // 扩展名兜底：即使客户端漏标类型，也不会把视频文件当成图片
@@ -220,6 +221,7 @@ function buildMediaJson(incomingMedia: IncomingMedia[], urls: Map<string, string
         return {
           kind,
           caption,
+          cover: isCover,
           src: posterUrl,
           videoSrc: file ? (urls.get(file) ?? null) : null,
           thumb: posterUrl,
@@ -234,7 +236,7 @@ function buildMediaJson(incomingMedia: IncomingMedia[], urls: Map<string, string
       const thumb = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-thumb.$1")) ?? src) : null;
       const small = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-small.$1")) ?? src) : null;
       const original = src;
-      return { kind, caption, src: display, videoSrc: null, thumb, small, blur: null, original, width: null, height: null };
+      return { kind, caption, cover: isCover, src: display, videoSrc: null, thumb, small, blur: null, original, width: null, height: null };
     })
     .filter((entry) => entry.src !== null || entry.videoSrc !== null);
 }

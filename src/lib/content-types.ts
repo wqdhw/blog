@@ -22,6 +22,8 @@ export type MediaItem = {
   smallUrl: string | null;
   /** 原图地址，「查看原图」用；没有就是 null */
   originalUrl: string | null;
+  /** 这张被作者选为文章封面 */
+  cover?: boolean;
   width: number | null;
   height: number | null;
   blurDataUrl: string | null;

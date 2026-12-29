@@ -23,6 +23,8 @@ type Item = {
   note?: string;
   /** 编辑模式：已在服务器上的媒体（url 保留不重传；posterUrl 仅视频有） */
   existing?: { url: string; posterUrl: string | null };
+  /** 这张被选为文章封面 */
+  isCover?: boolean;
 };
 
 /** 食谱的一步：做法说明 + 可选的步骤照片（新文件或已有的服务器地址） */
@@ -189,11 +191,17 @@ export function PublishApp() {
         skipped.push(`${file.name}（${reason}）`);
         continue;
       }
-      added.push({ id: uid(), file, kind: mediaKindOf(file)!, preview: URL.createObjectURL(file), caption: "", state: "waiting" });
+      const kind = mediaKindOf(file)!;
+      added.push({ id: uid(), file, kind, preview: URL.createObjectURL(file), caption: "", state: "waiting" });
     }
     if (skipped.length > 0) setRejected(skipped);
     if (added.length > 0) setRejected([]);
     if (added.length > 0) {
+      // 还没有封面时，自动把第一张图片设为封面（没有图就设第一个视频）
+      if (!added.some((a) => a.isCover) && ![...items, ...added].some((x) => x.isCover)) {
+        const first = added.find((a) => a.kind === "image") ?? added[0];
+        first.isCover = true;
+      }
       setItems((prev) => [...prev, ...added]);
       // 从新加的照片里找拍摄位置和时间
       if (added.some((a) => a.kind === "image") && !geoNote?.startsWith("正在")) void detectFromPhotos(added);
@@ -250,7 +258,20 @@ export function PublishApp() {
 
   function removeItem(item: Item) {
     if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
-    setItems((prev) => prev.filter((x) => x.id !== item.id));
+    setItems((prev) => {
+      const rest = prev.filter((x) => x.id !== item.id);
+      // 移除的是封面：把封面转给剩下手里的第一张图（没有图就不标记）
+      if (item.isCover && !rest.some((x) => x.isCover)) {
+        const next = rest.find((x) => x.kind === "image") ?? rest[0];
+        if (next) next.isCover = true;
+      }
+      return rest;
+    });
+  }
+
+  /** 把某张设为封面（同一时间只有一张） */
+  function setCover(id: string) {
+    setItems((prev) => prev.map((item) => ({ ...item, isCover: item.id === id })));
   }
 
   function addStep() {
@@ -452,6 +473,7 @@ export function PublishApp() {
             preview: m.thumb ?? m.src ?? m.videoSrc ?? "",
             caption: m.caption ?? "",
             state: "waiting" as const,
+            isCover: m.cover === true,
             existing: { url: (m.videoSrc ?? m.src) as string, posterUrl: m.kind === "video" ? (m.src ?? null) : null },
           })),
         );
@@ -546,7 +568,7 @@ export function PublishApp() {
           if (item.existing) {
             // 编辑模式：已在服务器上的媒体直接引用，不重传
             setPhase({ status: "running", done: i, total: items.length, label: `保留「${itemNameOf(item)}」` });
-            media.push({ url: item.existing.url, posterUrl: item.existing.posterUrl, kind: item.kind, caption: item.caption.trim() || null });
+            media.push({ url: item.existing.url, posterUrl: item.existing.posterUrl, kind: item.kind, caption: item.caption.trim() || null, isCover: item.isCover === true });
             updateItem(item.id, { state: "done" });
             continue;
           }
@@ -563,7 +585,7 @@ export function PublishApp() {
               const image = keepOriginal(item.file);
               const file = `${number}${image.ext}`;
               await pushFile(item.file, file, (label) => setPhase({ status: "running", done: i, total: items.length, label }));
-              media.push({ file, caption: item.caption.trim() || null });
+              media.push({ file, caption: item.caption.trim() || null, isCover: item.isCover === true });
             } else {
               if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
               const file = `${number}${extOf(item.file.name)}`;
@@ -583,7 +605,7 @@ export function PublishApp() {
                   // 连画布都没有就保持无封面，页面显示占位
                 }
               }
-              media.push({ file, poster, caption: item.caption.trim() || null });
+              media.push({ file, poster, caption: item.caption.trim() || null, isCover: item.isCover === true });
             }
             updateItem(item.id, { state: "done" });
           } catch (err) {
@@ -624,6 +646,7 @@ export function PublishApp() {
               url: m.url,
               poster: m.poster ?? null,
               posterUrl: m.posterUrl ?? null,
+              cover: m.isCover === true,
               caption: m.caption ?? null,
             })),
             steps: [],
@@ -1017,9 +1040,29 @@ export function PublishApp() {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-sm text-muted">
-                      {itemNameOf(item)}
-                      {item.file ? ` · ${mbOf(item.file.size)}` : " · 已在服务器上"}
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm text-muted">
+                        {itemNameOf(item)}
+                        {item.file ? ` · ${mbOf(item.file.size)}` : " · 已在服务器上"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setCover(item.id)}
+                        disabled={running || item.isCover}
+                        aria-label={item.isCover ? `已设为封面` : `把 ${itemNameOf(item)} 设为封面`}
+                        title={item.isCover ? "这张是封面" : "设为封面"}
+                        className={cn(
+                          "inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition disabled:opacity-60",
+                          item.isCover
+                            ? "border-accent bg-accent-soft text-accent"
+                            : "border-border text-faint hover:border-accent hover:text-accent",
+                        )}
+                      >
+                        <svg width="10" height="10" viewBox="0 0 24 24" fill={item.isCover ? "currentColor" : "none"} stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+                          <path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.3l-6.1 3.3 1.4-6.8L2.2 9.1l6.9-.8L12 2z" />
+                        </svg>
+                        {item.isCover ? "封面" : "设为封面"}
+                      </button>
                     </div>
                     <input
                       aria-label={`${itemNameOf(item)} 的说明`}

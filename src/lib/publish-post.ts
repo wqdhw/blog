@@ -14,6 +14,8 @@ export type PostMedia = {
   caption?: string | null;
   /** 图片/视频；新上传时服务器会按扩展名兜底 */
   kind?: "image" | "video";
+  /** 这张被作者选为文章封面 */
+  isCover?: boolean;
 };
 
 /** 拍摄地点：省/市/具体位置 + 在哪里显示（足迹按省市点亮）；

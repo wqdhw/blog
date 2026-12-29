@@ -103,6 +103,7 @@ export type RemotePost = {
     src?: string | null;
     videoSrc?: string | null;
     thumb?: string | null;
+    cover?: boolean;
   }[];
   steps: { text: string; photo: { src: string } | null }[];
 };

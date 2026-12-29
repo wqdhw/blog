@@ -513,6 +513,7 @@ type RemoteMediaJson = {
   original?: string | null;
   width?: number | null;
   height?: number | null;
+  cover?: boolean;
 };
 
 type RemotePostJson = {
@@ -641,7 +642,10 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
   if (!title || !slug) return null;
   const publishedAt = typeof json.date === "string" && !Number.isNaN(new Date(json.date).getTime()) ? new Date(json.date) : new Date();
   const tags = (Array.isArray(json.tags) ? json.tags : []).filter((t) => typeof t === "string" && t.trim()).map((t) => ({ name: t, slug: slugify(t) }));
-  const media = (Array.isArray(json.media) ? json.media : []).map((m, i) => remoteMediaItem(m, `${title} 第 ${i + 1} 张`));
+  const media = (Array.isArray(json.media) ? json.media : []).map((m, i) => ({
+    ...remoteMediaItem(m, `${title} 第 ${i + 1} 张`),
+    cover: m.cover === true,
+  }));
   const steps = (Array.isArray(json.steps) ? json.steps : []).map((s, i) => ({
     text: typeof s.text === "string" ? s.text : `第 ${i + 1} 步`,
     photo: s.photo ? remoteMediaItem({ kind: "image", ...s.photo }, `第 ${i + 1} 步`) : null,
@@ -666,7 +670,7 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     locationDetail: location?.detail ?? false,
     locationOverview: location?.overview ?? false,
     steps,
-    cover: media.find((m) => m.kind === "image") ?? null,
+    cover: media.find((m) => m.cover) ?? media.find((m) => m.kind === "image") ?? media.find((m) => m.kind === "video") ?? null,
     media,
     photoCount: media.filter((m) => m.kind === "image").length,
     videoCount: media.filter((m) => m.kind === "video").length,
