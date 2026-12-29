@@ -99,9 +99,9 @@ export type StorageEntry = { pathname: string; url: string; uploadedAt: Date };
 
 /** 读一个文件的原始字节；不存在返回 null。 */
 export async function storageGet(pathname: string): Promise<Uint8Array<ArrayBuffer> | null> {
-  if (usingR2()) {
-    const config = s3Config();
-    if (!config) return null;
+  // S3 兼容后端（Cloudflare R2 / 阿里云 OSS）：签名 GET，直连源存储
+  const config = s3Config();
+  if (config) {
     const res = await config.client.fetch(`${config.base}/${pathname}`, { headers: { "Cache-Control": "no-store" } });
     if (!res.ok) return null;
     return new Uint8Array(await res.arrayBuffer());
