@@ -80,3 +80,23 @@ export function MediaGrid({ posts, priorityCount = 0 }: { posts: PostListItem[];
     </div>
   );
 }
+
+/** 首页用的横滑卡片列：手机上左右滑动看更多，原生滚动 + 吸附，不写任何 JS。 */
+export function MediaStrip({ posts, priorityCount = 0 }: { posts: PostListItem[]; priorityCount?: number }) {
+  return (
+    <div className="no-scrollbar -mx-5 snap-x snap-mandatory overflow-x-auto px-5 pb-1 sm:mx-0 sm:px-0">
+      <div className="flex gap-4 sm:gap-5">
+        {posts.map((post, i) => (
+          <div key={post.slug} className="w-[68%] shrink-0 snap-center sm:w-[40%] lg:w-[30%]">
+            <MediaCard
+              post={post}
+              priority={i < priorityCount}
+              sizes="(min-width: 1024px) 30vw, (min-width: 640px) 40vw, 68vw"
+              altTilt={i % 2 === 1}
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

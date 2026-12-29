@@ -2,7 +2,7 @@ import Link from "next/link";
 import { PageShell } from "@/components/site/page-shell";
 import { Hero } from "@/components/site/hero";
 import { ArticleList } from "@/components/site/article-list";
-import { MediaGrid } from "@/components/site/media-card";
+import { MediaStrip } from "@/components/site/media-card";
 import { SectionHeading } from "@/components/site/section-heading";
 import { MoreLink } from "@/components/site/more-link";
 import { getFeaturedPost, listPosts, getContent } from "@/lib/content";
@@ -19,8 +19,8 @@ function EmptyLine({ text }: { text: string }) {
 export default async function HomePage() {
   const [featured, albumsRes, recipesRes, articlesRes, content] = await Promise.all([
     getFeaturedPost(),
-    listPosts({ kind: "album", page: 1, perPage: 4 }),
-    listPosts({ kind: "recipe", page: 1, perPage: 3 }),
+    listPosts({ kind: "album", page: 1, perPage: 16 }),
+    listPosts({ kind: "recipe", page: 1, perPage: 12 }),
     listPosts({ kind: "article", page: 1, perPage: 5 }),
     getContent(),
   ]);
@@ -62,7 +62,16 @@ export default async function HomePage() {
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
           <SectionHeading script="gallery" title="照片与视频" />
-          {albumsRes.items.length > 0 ? <MediaGrid posts={albumsRes.items} priorityCount={2} /> : <EmptyLine text="还没有发过照片或视频。" />}
+          {albumsRes.items.length > 0 ? (
+            <>
+              <MediaStrip posts={albumsRes.items} priorityCount={2} />
+              {albumsRes.total > albumsRes.items.length && (
+                <p className="mt-3 text-center text-xs text-faint">往左滑，还有 {albumsRes.total - albumsRes.items.length} 组</p>
+              )}
+            </>
+          ) : (
+            <EmptyLine text="还没有发过照片或视频。" />
+          )}
           <MoreLink href="/photos">进入照片墙<UnseenBadge kind="photos" dates={albumDates} unit="组" /></MoreLink>
         </div>
       </section>
@@ -98,7 +107,16 @@ export default async function HomePage() {
 
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <SectionHeading script="canteen" title="五星食堂" />
-        {recipesRes.items.length > 0 ? <MediaGrid posts={recipesRes.items} /> : <EmptyLine text="还没有写过菜谱。发一条「五星食堂」试试。" />}
+        {recipesRes.items.length > 0 ? (
+          <>
+            <MediaStrip posts={recipesRes.items} />
+            {recipesRes.total > recipesRes.items.length && (
+              <p className="mt-3 text-center text-xs text-faint">往左滑，还有 {recipesRes.total - recipesRes.items.length} 道</p>
+            )}
+          </>
+        ) : (
+          <EmptyLine text="还没有写过菜谱。发一条「五星食堂」试试。" />
+        )}
         <MoreLink href="/canteen">进入五星食堂<UnseenBadge kind="canteen" dates={recipeDates} unit="道" /></MoreLink>
       </section>
 
