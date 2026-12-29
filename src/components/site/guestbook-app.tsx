@@ -9,8 +9,12 @@ export type PublicMessage = {
   name: string;
   message: string;
   time: string;
+  /** 访客 IP 归属地（省级/国家），解析失败就没有 */
+  location?: string | null;
   /** 引用：挂在某篇文章下的留言（留言板里显示跳转链接） */
   ref?: { slug: string; title: string } | null;
+  /** 站长回复（嵌套显示在原留言下方） */
+  reply?: { text: string; time: string } | null;
 };
 
 const INPUT =
@@ -38,6 +42,10 @@ export function GuestbookApp() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
+  // 站长回复：正在回复哪条 + 回复内容
+  const [replying, setReplying] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replyBusy, setReplyBusy] = useState<string | null>(null);
   // 站长设备上存有发布密码 → 显示删除按钮
   // 站长设备上存有发布密码 → 显示删除按钮（服务端快照无密码，水合后纠正）
   const settings = useSyncExternalStore(subscribe, getSettings, getServerSettings);
@@ -84,7 +92,6 @@ export function GuestbookApp() {
     setDeleting(id);
     setError(null);
     try {
-      const settings = getSettings();
       const res = await fetch("/api/guestbook", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
@@ -97,6 +104,27 @@ export function GuestbookApp() {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setDeleting(null);
+    }
+  }
+
+  /** 站长回复一条留言（每条一条，再次提交即修改）。 */
+  async function submitReply(id: string, text: string) {
+    if (replyBusy || !admin) return;
+    setReplyBusy(id);
+    setError(null);
+    try {
+      const res = await fetch("/api/guestbook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: settings.password, replyTo: id, reply: text }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string; messages?: PublicMessage[] } | null;
+      if (!res.ok || !data?.messages) throw new Error(data?.error ?? `接口返回 ${res.status}`);
+      setMessages(data.messages);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setReplyBusy(null);
     }
   }
 
@@ -170,7 +198,10 @@ export function GuestbookApp() {
             {messages.map((m) => (
               <li key={m.id} className="rounded-3xl border border-border p-5 sm:p-6">
                 <div className="flex items-baseline justify-between gap-4">
-                  <span className="font-serif text-base font-bold">{m.name}</span>
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <span className="font-serif text-base font-bold">{m.name}</span>
+                    {m.location && <span className="text-xs text-faint">{m.location}</span>}
+                  </div>
                   <span className="shrink-0 text-xs text-faint">{timeLabel(m.time)}</span>
                 </div>
                 {m.ref && (
@@ -183,15 +214,73 @@ export function GuestbookApp() {
                   </a>
                 )}
                 <p className="mt-2 whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-foreground/90">{m.message}</p>
+
+                {/* 站长回复：嵌套展示 */}
+                {m.reply && (
+                  <div className="mt-3 rounded-2xl border border-border bg-accent-soft/40 p-4">
+                    <div className="flex items-baseline justify-between gap-4">
+                      <span className="font-serif text-sm font-bold text-accent">站长回复</span>
+                      <span className="shrink-0 text-xs text-faint">{timeLabel(m.reply.time)}</span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{m.reply.text}</p>
+                  </div>
+                )}
+
                 {admin && (
-                  <button
-                    type="button"
-                    onClick={() => void remove(m.id)}
-                    disabled={deleting !== null}
-                    className="mt-3 text-xs text-faint underline underline-offset-4 transition hover:text-accent disabled:opacity-40"
-                  >
-                    {deleting === m.id ? "删除中…" : "删除这条"}
-                  </button>
+                  <div className="mt-3">
+                    {replying === m.id ? (
+                      <div>
+                        <textarea
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          maxLength={500}
+                          rows={2}
+                          placeholder={m.reply ? "修改回复…" : "回复这条留言…"}
+                          autoFocus
+                          className={cn(INPUT, "resize-y text-sm")}
+                        />
+                        <div className="mt-2 flex gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void submitReply(m.id, replyText);
+                              setReplying(null);
+                              setReplyText("");
+                            }}
+                            disabled={replyBusy !== null || !replyText.trim()}
+                            className="rounded-full bg-accent px-4 py-1 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-40"
+                          >
+                            {replyBusy === m.id ? "发送中…" : "发送回复"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setReplying(null); setReplyText(""); }}
+                            className="text-xs text-faint transition hover:text-foreground"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-4">
+                        <button
+                          type="button"
+                          onClick={() => { setReplying(m.id); setReplyText(m.reply?.text ?? ""); }}
+                          className="text-xs text-faint underline underline-offset-4 transition hover:text-accent"
+                        >
+                          {m.reply ? "修改回复" : "回复"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void remove(m.id)}
+                          disabled={deleting !== null}
+                          className="text-xs text-faint underline underline-offset-4 transition hover:text-accent disabled:opacity-40"
+                        >
+                          {deleting === m.id ? "删除中…" : "删除"}
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 )}
               </li>
             ))}

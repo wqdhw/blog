@@ -151,10 +151,22 @@ export function PostComments({ slug, title }: { slug: string; title: string }) {
           {mine.map((m) => (
             <li key={m.id} className="rounded-3xl border border-border p-5">
               <div className="flex items-baseline justify-between gap-4">
-                <span className="font-serif text-base font-bold">{m.name}</span>
+                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span className="font-serif text-base font-bold">{m.name}</span>
+                  {m.location && <span className="text-xs text-faint">{m.location}</span>}
+                </div>
                 <span className="shrink-0 text-xs text-faint">{timeLabel(m.time)}</span>
               </div>
               <p className="mt-2 whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-foreground/90">{m.message}</p>
+              {m.reply && (
+                <div className="mt-3 rounded-2xl border border-border bg-accent-soft/40 p-4">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <span className="font-serif text-sm font-bold text-accent">站长回复</span>
+                    <span className="shrink-0 text-xs text-faint">{timeLabel(m.reply.time)}</span>
+                  </div>
+                  <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-foreground/90">{m.reply.text}</p>
+                </div>
+              )}
               {admin && (
                 <button
                   type="button"
