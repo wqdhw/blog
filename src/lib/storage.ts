@@ -13,15 +13,64 @@
 import { del, get, list, put } from "@vercel/blob";
 import { AwsClient } from "aws4fetch";
 
-const R2_ACCOUNT_ID = process.env.R2_ACCOUNT_ID ?? "";
-const R2_BUCKET = process.env.R2_BUCKET ?? "";
-const R2_CREDENTIALS =
-  process.env.R2_ACCESS_KEY_ID && process.env.R2_SECRET_ACCESS_KEY
-    ? { accessKeyId: process.env.R2_ACCESS_KEY_ID, secretAccessKey: process.env.R2_SECRET_ACCESS_KEY }
-    : null;
-export const usingR2 = () => !!(R2_ACCOUNT_ID && R2_BUCKET && R2_CREDENTIALS);
-const r2Base = () => `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${R2_BUCKET}`;
-const r2Client = () => new AwsClient({ ...R2_CREDENTIALS!, region: "auto", service: "s3" });
+/**
+ * S3 兼容配置：Cloudflare R2（优先）或阿里云 OSS 等通用后端。
+ *   R2:  R2_ACCOUNT_ID / R2_BUCKET / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY
+ *   OSS: S3_ENDPOINT（如 https://oss-cn-hangzhou.aliyuncs.com）/ S3_BUCKET /
+ *        S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY / S3_REGION（如 oss-cn-hangzhou）
+ */
+type S3Config = { base: string; client: AwsClient };
+
+function s3Config(): S3Config | null {
+  if (
+    process.env.R2_ACCOUNT_ID &&
+    process.env.R2_BUCKET &&
+    process.env.R2_ACCESS_KEY_ID &&
+    process.env.R2_SECRET_ACCESS_KEY
+  ) {
+    return {
+      base: `https://${process.env.R2_ACCOUNT_ID}.r2.cloudflarestorage.com/${process.env.R2_BUCKET}`,
+      client: new AwsClient({
+        accessKeyId: process.env.R2_ACCESS_KEY_ID,
+        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
+        region: "auto",
+        service: "s3",
+      }),
+    };
+  }
+  if (
+    process.env.S3_ENDPOINT &&
+    process.env.S3_BUCKET &&
+    process.env.S3_ACCESS_KEY_ID &&
+    process.env.S3_SECRET_ACCESS_KEY
+  ) {
+    return {
+      base: `${process.env.S3_ENDPOINT.replace(/\/+$/, "")}/${process.env.S3_BUCKET}`,
+      client: new AwsClient({
+        accessKeyId: process.env.S3_ACCESS_KEY_ID,
+        secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
+        region: process.env.S3_REGION || "oss-cn-hangzhou",
+        service: "s3",
+      }),
+    };
+  }
+  return null;
+}
+
+export const usingR2 = () => !!s3Config();
+
+/** 给媒体代理用：判断某个完整 URL 是不是当前 S3 后端的地址（是则返回签名客户端）。 */
+export function s3ForTarget(target: string): { client: AwsClient } | null {
+  const config = s3Config();
+  if (!config || !target.startsWith(`${config.base}/`)) return null;
+  return { client: config.client };
+}
+
+/** S3 后端的 host（媒体代理的来源校验用）。 */
+export function s3Host(): string | null {
+  const config = s3Config();
+  return config ? new URL(config.base).host : null;
+}
 
 const NAS_BASE = process.env.NAS_WEBDAV_URL?.replace(/\/+$/, "") ?? "";
 const NAS_BASE_PATH = NAS_BASE ? (new URL(NAS_BASE).pathname.replace(/\/+$/, "") ?? "") : "";
@@ -49,7 +98,9 @@ export type StorageEntry = { pathname: string; url: string; uploadedAt: Date };
 /** 读一个文件的原始字节；不存在返回 null。 */
 export async function storageGet(pathname: string): Promise<Uint8Array<ArrayBuffer> | null> {
   if (usingR2()) {
-    const res = await r2Client().fetch(`${r2Base()}/${pathname}`, { headers: { "Cache-Control": "no-store" } });
+    const config = s3Config();
+    if (!config) return null;
+    const res = await config.client.fetch(`${config.base}/${pathname}`, { headers: { "Cache-Control": "no-store" } });
     if (!res.ok) return null;
     return new Uint8Array(await res.arrayBuffer());
   }
@@ -99,13 +150,15 @@ export async function storageGetJson<T>(pathname: string): Promise<T | null> {
 export async function storagePut(pathname: string, data: Blob | Uint8Array<ArrayBuffer>, contentType?: string): Promise<StorageEntry> {
   if (usingR2()) {
     const body = data instanceof Blob ? data : new Blob([data]);
-    const res = await r2Client().fetch(`${r2Base()}/${pathname}`, {
+    const config = s3Config();
+    if (!config) throw new Error("存储未配置");
+    const res = await config.client.fetch(`${config.base}/${pathname}`, {
       method: "PUT",
       headers: contentType ? { "Content-Type": contentType } : undefined,
       body,
     });
-    if (!res.ok) throw new Error(`R2 写入失败：HTTP ${res.status}`);
-    return { pathname, url: `${r2Base()}/${pathname}`, uploadedAt: new Date() };
+    if (!res.ok) throw new Error(`存储写入失败：HTTP ${res.status}`);
+    return { pathname, url: `${config.base}/${pathname}`, uploadedAt: new Date() };
   }
   if (usingNas()) {
     const res = await fetch(nasUrl(pathname), {
@@ -134,7 +187,9 @@ export async function storagePutText(pathname: string, text: string, contentType
 /** 列出某前缀下的文件（新→旧按上传时间排好）。 */
 export async function storageList(prefix: string, limit = 1000): Promise<StorageEntry[]> {
   if (usingR2()) {
-    const res = await r2Client().fetch(`${r2Base()}/?list-type=2&prefix=${encodeURIComponent(prefix)}&max-keys=${limit}`);
+    const config = s3Config();
+    if (!config) return [];
+    const res = await config.client.fetch(`${config.base}/?list-type=2&prefix=${encodeURIComponent(prefix)}&max-keys=${limit}`);
     if (!res.ok) return [];
     const xml = await res.text();
     const entries: StorageEntry[] = [];
@@ -143,7 +198,7 @@ export async function storageList(prefix: string, limit = 1000): Promise<Storage
       const key = block.match(/<Key>([^<]+)<\/Key>/)?.[1];
       const time = block.match(/<LastModified>([^<]+)<\/LastModified>/)?.[1];
       if (!key) continue;
-      entries.push({ pathname: key, url: `${r2Base()}/${key}`, uploadedAt: time ? new Date(time) : new Date(0) });
+      entries.push({ pathname: key, url: `${config.base}/${key}`, uploadedAt: time ? new Date(time) : new Date(0) });
     }
     return entries.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime()).slice(0, limit);
   }
@@ -181,7 +236,8 @@ export async function storageDel(pathnames: string[]): Promise<void> {
   if (pathnames.length === 0) return;
   if (usingR2()) {
     for (const pathname of pathnames) {
-      await r2Client().fetch(`${r2Base()}/${pathname}`, { method: "DELETE" }).catch(() => undefined);
+      const config = s3Config();
+      if (config) await config.client.fetch(`${config.base}/${pathname}`, { method: "DELETE" }).catch(() => undefined);
     }
     return;
   }

@@ -8,31 +8,13 @@
  *   - 不带 Range 的完整请求：交给 Vercel CDN 长期缓存（s-maxage），
  *     同一区域的后续访问直接命中边缘缓存，不再回源
  */
-import { AwsClient } from "aws4fetch";
+import { s3ForTarget, s3Host } from "@/lib/storage";
 
 export const runtime = "edge";
 
-/** R2 的 REST 地址（带签名才能读私有桶）。 */
-function r2Info(target: string): { base: string; client: AwsClient } | null {
-  const accountId = process.env.R2_ACCOUNT_ID ?? "";
-  const bucket = process.env.R2_BUCKET ?? "";
-  if (!accountId || !bucket || !process.env.R2_ACCESS_KEY_ID || !process.env.R2_SECRET_ACCESS_KEY) return null;
-  const base = `https://${accountId}.r2.cloudflarestorage.com/${bucket}`;
-  if (!target.startsWith(`${base}/`)) return null;
-  return {
-    base,
-    client: new AwsClient({
-      accessKeyId: process.env.R2_ACCESS_KEY_ID,
-      secretAccessKey: process.env.R2_SECRET_ACCESS_KEY,
-      region: "auto",
-      service: "s3",
-    }),
-  };
-}
-
-/** 合法来源：R2 的 REST 地址、Vercel Blob 地址，或自家 NAS 的 WebDAV/公开地址。 */
+/** 合法来源：S3 后端（R2/OSS）、Vercel Blob 地址，或自家 NAS 的 WebDAV/公开地址。 */
 function allowedOrigin(target: string): boolean {
-  if (r2Info(target)) return true;
+  if (s3ForTarget(target)) return true;
   if (target.includes(".blob.vercel-storage.com/")) return true;
   const nas = process.env.NAS_PUBLIC_URL ?? process.env.NAS_WEBDAV_URL;
   if (nas) {
@@ -56,12 +38,12 @@ export async function GET(request: Request) {
   const range = request.headers.get("Range");
   let res: Response;
 
-  const r2 = r2Info(target);
-  if (r2) {
-    // R2：S3 签名请求（Range 头一起签名，aws4fetch 自动处理）
+  const s3 = s3ForTarget(target);
+  if (s3) {
+    // S3 兼容存储（R2/OSS）：签名请求（Range 头一起签名，aws4fetch 自动处理）
     const headers: Record<string, string> = {};
     if (range) headers.Range = range;
-    res = await r2.client.fetch(target, { headers });
+    res = await s3.client.fetch(target, { headers });
   } else {
     const originHeaders: Record<string, string> = {};
     // NAS 的 WebDAV 需要账号密码；Blob 的公开地址不需要
