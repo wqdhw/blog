@@ -41,6 +41,9 @@ export type RecipeStep = {
   photo: MediaItem | null;
 };
 
+/** 食谱的一条食材：名称 + 用量（用量可空）。 */
+export type RecipeIngredient = { name: string; amount: string };
+
 export type Post = {
   slug: string;
   title: string;
@@ -71,6 +74,8 @@ export type Post = {
   locationOverview: boolean;
   /** 食谱：按顺序的做法步骤（kind: recipe 时才有） */
   steps: RecipeStep[];
+  /** 食谱：食材清单（kind: recipe 时才有，其它类型为空列表） */
+  ingredients: RecipeIngredient[];
   cover: MediaItem | null;
   /** 图集：照片和视频混排 */
   media: MediaItem[];

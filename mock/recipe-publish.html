@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>发布页效果</title>
+<style>
+  :root { --paper:#faf9f5; --ink:#2b2a26; --muted:#6f6d64; --faint:#a09e93; --accent:#2f9d63; --accent-soft:#e7f3ec; --border:#e8e6dd; }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--paper); color:var(--ink); font-family:"LXGW WenKai Screen","KaiTi","楷体",Georgia,serif; line-height:1.6; padding:36px 16px 60px; }
+  .label { text-align:center; margin:0 auto 26px; font-size:14px; color:#b9b7ac; letter-spacing:.2em; }
+  .phone { max-width:430px; margin:0 auto; }
+  h1 { font-size:26px; font-weight:700; text-align:center; }
+  .seg { display:flex; background:var(--accent-soft); border-radius:999px; padding:4px; margin-top:18px; }
+  .seg span { flex:1; text-align:center; padding:9px 0; border-radius:999px; font-size:15px; color:var(--muted); }
+  .seg .on { background:#fff; color:var(--ink); font-weight:700; box-shadow:0 1px 4px rgba(43,42,38,.1); }
+  .card { background:#fff; border:1px solid var(--border); border-radius:20px; padding:18px; margin-top:18px; }
+  .card .t { font-size:15px; font-weight:700; margin-bottom:10px; }
+  .card .t small { font-weight:normal; color:var(--faint); margin-left:6px; font-size:12px; }
+  .new { border-color:var(--accent); position:relative; }
+  .new::before { content:"新增"; position:absolute; top:-9px; right:14px; background:var(--accent); color:#fff; font-size:11px; border-radius:999px; padding:1px 10px; }
+  input, textarea { width:100%; border:1px solid var(--border); border-radius:12px; padding:10px 12px; font:inherit; font-size:15px; background:var(--paper); outline:none; }
+  textarea { resize:vertical; }
+  .row { display:flex; gap:8px; margin-top:10px; }
+  .row > * { flex:1; }
+  .mini { display:flex; gap:8px; }
+  .mini .f { flex:1; }
+  .mini .f small { display:block; font-size:12px; color:var(--faint); margin-bottom:4px; }
+  .mini input, .mini select { padding:8px 10px; font-size:14px; }
+  /* 食材行 */
+  .ing { display:flex; gap:8px; align-items:center; margin-top:8px; }
+  .ing input:first-child { flex:2; }
+  .ing input:last-child { flex:1.4; }
+  .ing .x { color:var(--faint); width:26px; text-align:center; flex:none; }
+  .group-chips { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  .chip { border:1px solid var(--border); border-radius:999px; padding:5px 14px; font-size:13px; color:var(--muted); background:#fff; }
+  .chip.on { background:var(--accent-soft); border-color:var(--accent); color:var(--accent); font-weight:700; }
+  .add { margin-top:10px; color:var(--accent); font-size:14px; }
+  /* 步骤 */
+  .step { display:flex; gap:10px; margin-top:12px; }
+  .step .n { flex:none; width:26px; height:26px; border-radius:50%; background:var(--accent-soft); color:var(--accent); font-weight:700; font-size:14px; display:flex; align-items:center; justify-content:center; margin-top:6px; }
+  .step .b { flex:1; }
+  .step .ph { margin-top:8px; border:1.5px dashed var(--border); border-radius:12px; padding:10px; text-align:center; color:var(--faint); font-size:13px; }
+  .step .ph.has { border-style:solid; background:var(--paper); color:var(--muted); }
+  /* 成品照片 */
+  .final { border:1.5px dashed var(--border); border-radius:14px; padding:26px 10px; text-align:center; color:var(--faint); font-size:14px; }
+  .final.has { border-style:solid; background:var(--paper); color:var(--muted); }
+  .btn { display:block; width:100%; margin-top:22px; background:var(--accent); color:#fff; text-align:center; border-radius:999px; padding:14px; font-size:16px; font-weight:700; }
+</style>
+</head>
+<body>
+<div class="label">—— 发布页效果（手机上填什么）——</div>
+<div class="phone">
+  <h1>发布</h1>
+  <div class="seg"><span>照片/视频</span><span class="on">五星食堂 · 食谱</span></div>
+
+  <div class="card"><div class="t">标题</div><input value="可乐鸡翅"></div>
+  <div class="card"><div class="t">备注 <small>选填</small></div><textarea rows="2">甜咸口的入门硬菜，第一次做也不会翻车。</textarea></div>
+
+  <!-- 新增卡片：成品照片 -->
+  <div class="card new">
+    <div class="t">成品照片 <small>做好的样子，选一张</small></div>
+    <div class="final has">📷 已选照片 1 张 · 点按更换</div>
+  </div>
+
+  <!-- 新增卡片：食材准备 -->
+  <div class="card new">
+    <div class="t">食材准备 <small>按「名称 + 用量」一条条加</small></div>
+    <div class="group-chips">
+      <span class="chip on">主料</span><span class="chip">辅料</span><span class="chip">调料</span>
+      <span style="color:var(--faint);font-size:12px;align-self:center">← 先选组别，再往里加食材</span>
+    </div>
+    <div class="ing"><input value="鸡翅中"><input value="8 个 · 约 500g"><span class="x">✕</span></div>
+    <div class="ing"><input value="可乐"><input value="1 罐 · 330ml"><span class="x">✕</span></div>
+    <div class="add">＋ 加一条食材　　＋ 加一个组别</div>
+  </div>
+
+  <!-- 已有：做法步骤（结构不变） -->
+  <div class="card">
+    <div class="t">做法步骤 <small>3 步</small></div>
+    <div class="step"><span class="n">1</span>
+      <div class="b"><input value="鸡翅划刀焯水，擦干"><div class="ph has">📷 已挂照片 1 张 · 点按更换</div></div>
+    </div>
+    <div class="step"><span class="n">2</span>
+      <div class="b"><input value="煎到两面金黄"><div class="ph">＋ 挂一张这一步的照片（选填）</div></div>
+    </div>
+    <div class="step"><span class="n">3</span>
+      <div class="b"><input value="倒可乐，焖 15 分钟"><div class="ph">＋ 挂一张这一步的照片（选填）</div></div>
+    </div>
+    <div class="add">＋ 再加一步</div>
+  </div>
+
+  <div class="btn">发布食谱</div>
+</div>
+</body>
+</html>

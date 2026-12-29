@@ -52,6 +52,11 @@ type Payload = {
   location?: unknown;
   media?: unknown;
   steps?: unknown;
+  /** 食谱：食材清单（name + amount） */
+  ingredients?: unknown;
+  /** 食谱：成品照片（新文件名或已有地址） */
+  recipeCover?: unknown;
+  recipeCoverUrl?: unknown;
   files?: unknown;
   uploadId?: unknown;
   verify?: unknown;
@@ -95,6 +100,9 @@ type ParsedContent = {
   incomingFiles: IncomingFile[];
   incomingMedia: IncomingMedia[];
   incomingSteps: IncomingStep[];
+  ingredients: { name: string; amount: string }[];
+  recipeCover: string | null;
+  recipeCoverUrl: string | null;
 };
 
 /** 校验发布/编辑共用的内容字段；出错返回可直接回给客户端的响应。 */
@@ -130,6 +138,21 @@ function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok
     }
   }
 
+  // 食谱：食材清单与成品照片（其余类型忽略）
+  const ingredients = Array.isArray(body.ingredients)
+    ? (body.ingredients as unknown[]).slice(0, 60).flatMap((ing) => {
+        if (!ing || typeof ing !== "object") return [];
+        const name = asString((ing as { name?: unknown }).name);
+        if (!name) return [];
+        return [{ name: name.slice(0, 40), amount: (asString((ing as { amount?: unknown }).amount) ?? "").slice(0, 40) }];
+      })
+    : [];
+  const recipeCover = kind === "recipe" ? asString(body.recipeCover) : null;
+  const recipeCoverUrl = kind === "recipe" ? asString(body.recipeCoverUrl) : null;
+  if (recipeCover && (!/^[^/\]+\.[A-Za-z0-9]+$/.test(recipeCover) || recipeCover.includes(".."))) {
+    return { ok: false, error: `文件名不对：${recipeCover.slice(0, 40)}`, status: 400 };
+  }
+
   return {
     ok: true,
     parsed: {
@@ -142,6 +165,9 @@ function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok
       incomingFiles,
       incomingMedia: Array.isArray(body.media) ? (body.media as IncomingMedia[]) : [],
       incomingSteps: Array.isArray(body.steps) ? (body.steps as IncomingStep[]) : [],
+      ingredients,
+      recipeCover,
+      recipeCoverUrl,
     },
   };
 }
@@ -508,6 +534,14 @@ export async function POST(req: Request) {
       location: buildLocationJson(parsed.parsed.location),
       media: parsed.parsed.kind === "recipe" ? [] : buildMediaJson(parsed.parsed.incomingMedia, urls),
       steps: parsed.parsed.kind === "recipe" ? buildStepsJson(parsed.parsed.incomingSteps, urls) : [],
+      ingredients: parsed.parsed.kind === "recipe" ? parsed.parsed.ingredients : [],
+      ...(parsed.parsed.kind === "recipe"
+        ? {
+            cover:
+              parsed.parsed.recipeCoverUrl ??
+              (parsed.parsed.recipeCover ? (urls.get(parsed.parsed.recipeCover) ?? null) : null),
+          }
+        : {}),
     };
     try {
       await storagePutText(`posts/${slugFromBody}.json`, JSON.stringify(postJson));
@@ -559,6 +593,12 @@ export async function POST(req: Request) {
     location: buildLocationJson(parsed.parsed.location),
     media: parsed.parsed.kind === "recipe" ? [] : buildMediaJson(parsed.parsed.incomingMedia, urls),
     steps: parsed.parsed.kind === "recipe" ? buildStepsJson(parsed.parsed.incomingSteps, urls) : [],
+    ingredients: parsed.parsed.kind === "recipe" ? parsed.parsed.ingredients : [],
+    ...(parsed.parsed.kind === "recipe"
+      ? {
+          cover: parsed.parsed.recipeCoverUrl ?? (parsed.parsed.recipeCover ? (urls.get(parsed.parsed.recipeCover) ?? null) : null),
+        }
+      : {}),
   };
   try {
     await storagePutText(`posts/${slug}.json`, JSON.stringify(postJson));

@@ -30,6 +30,12 @@ type Item = {
 /** 食谱的一步：做法说明 + 可选的步骤照片（新文件或已有的服务器地址） */
 type Step = { id: string; text: string; photo: File | null; preview: string | null; existingUrl?: string | null };
 
+/** 食谱的一条食材（表单里的临时 id 只用于 keyed 渲染） */
+type Ingredient = { id: string; name: string; amount: string };
+
+/** 食谱的成品照片：新文件或已有的服务器地址 */
+type FinalPhoto = { file: File | null; preview: string | null; existingUrl?: string | null };
+
 type Phase =
   | { status: "idle" }
   | { status: "running"; done: number; total: number; label: string }
@@ -162,6 +168,10 @@ export function PublishApp() {
   const [mode, setMode] = useState<"album" | "recipe">("album");
   /** 食谱步骤 */
   const [steps, setSteps] = useState<Step[]>([]);
+  /** 食谱食材清单 */
+  const [ingredients, setIngredients] = useState<Ingredient[]>([]);
+  /** 食谱成品照片 */
+  const [finalPhoto, setFinalPhoto] = useState<FinalPhoto>({ file: null, preview: null });
   const [rejected, setRejected] = useState<string[]>([]);
   const [phase, setPhase] = useState<Phase>({ status: "idle" });
 
@@ -177,6 +187,7 @@ export function PublishApp() {
 
   const picker = useRef<HTMLInputElement>(null);
   const stepPicker = useRef<HTMLInputElement>(null);
+  const finalPicker = useRef<HTMLInputElement>(null);
   const pickingStep = useRef<string | null>(null);
   const stopper = useRef<AbortController | null>(null);
   const running = phase.status === "running";
@@ -323,12 +334,28 @@ export function PublishApp() {
     );
   }
 
+  function onFinalPhoto(list: FileList | null) {
+    const file = list?.[0];
+    if (!file || running) return;
+    const reason = uploadCheck(file);
+    if (reason) {
+      setRejected([`${file.name}（${reason}）`]);
+      return;
+    }
+    setRejected([]);
+    if (finalPhoto.preview?.startsWith("blob:")) URL.revokeObjectURL(finalPhoto.preview);
+    setFinalPhoto({ file, preview: URL.createObjectURL(file), existingUrl: null });
+  }
+
   /** 回到空白表单（令牌保留）；编辑状态一并退出 */
   function reset() {
     for (const item of items) if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
     for (const s of steps) if (s.preview?.startsWith("blob:")) URL.revokeObjectURL(s.preview);
+    if (finalPhoto.preview?.startsWith("blob:")) URL.revokeObjectURL(finalPhoto.preview);
     setItems([]);
     setSteps([]);
+    setIngredients([]);
+    setFinalPhoto({ file: null, preview: null });
     setTitle("");
     setTagsDraft(null);
     setSummary("");
@@ -441,6 +468,7 @@ export function PublishApp() {
       // 清掉当前表单里的本地预览
       for (const item of items) if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
       for (const s of steps) if (s.preview?.startsWith("blob:")) URL.revokeObjectURL(s.preview);
+      if (finalPhoto.preview?.startsWith("blob:")) URL.revokeObjectURL(finalPhoto.preview);
       setTitle(full.title);
       setDate(Number.isNaN(oldDate.getTime()) ? localDate() : localDate(oldDate));
       setTagsDraft(full.tags.join(", "));
@@ -496,6 +524,9 @@ export function PublishApp() {
             existingUrl: s.photo?.src ?? null,
           })),
         );
+        setIngredients((full.ingredients ?? []).map((ing) => ({ id: uid(), name: ing.name, amount: ing.amount ?? "" })));
+        const coverUrl = typeof full.cover === "string" ? full.cover : (full.cover?.src ?? null);
+        setFinalPhoto(coverUrl ? { file: null, preview: coverUrl, existingUrl: coverUrl } : { file: null, preview: null });
       }
       setRejected([]);
       setEditing({ slug: post.slug, kind: full.kind });
@@ -669,6 +700,9 @@ export function PublishApp() {
         // 食谱：步骤按顺序上传，每步的照片按步骤编号命名
         const ordered = steps.filter((s) => s.text.trim());
         if (ordered.length === 0) throw new Error("食谱至少要写一步做法");
+        const cleanIngredients = ingredients
+          .map((ing) => ({ name: ing.name.trim(), amount: ing.amount.trim() || null }))
+          .filter((ing) => ing.name.length > 0);
         const stepMeta: PostStep[] = [];
         for (const [i, s] of ordered.entries()) {
           if (controller.signal.aborted) throw new Error("已取消");
@@ -685,6 +719,15 @@ export function PublishApp() {
           }
           stepMeta.push({ text: s.text.trim(), photo, photoUrl });
         }
+        // 成品照片按固定名 cover.* 上传，服务器把它写进文章 JSON 的 cover
+        let recipeCover: string | null = null;
+        const recipeCoverUrl: string | null = finalPhoto.existingUrl ?? null;
+        if (finalPhoto.file) {
+          if (controller.signal.aborted) throw new Error("已取消");
+          const image = keepOriginal(finalPhoto.file);
+          recipeCover = `cover${image.ext}`;
+          await pushFile(finalPhoto.file, recipeCover, (label) => setPhase({ status: "running", done: 0, total: ordered.length, label }));
+        }
         setPhase({ status: "running", done: ordered.length, total: ordered.length, label: "正在提交…" });
         const indexMd = buildPost({
           title: name,
@@ -693,6 +736,8 @@ export function PublishApp() {
           summary: summary.trim(),
           kind: "recipe",
           steps: stepMeta,
+          ingredients: cleanIngredients,
+          recipeCover,
         });
         const result = await publishViaRelay(
           {
@@ -707,6 +752,9 @@ export function PublishApp() {
             location: null,
             media: [],
             steps: stepMeta.map((s) => ({ text: s.text, photo: s.photo, photoUrl: s.photoUrl ?? null })),
+            ingredients: cleanIngredients,
+            recipeCover,
+            recipeCoverUrl,
             indexMd,
             files,
             uploadId,
@@ -859,7 +907,7 @@ export function PublishApp() {
               />
             )}
           </Field>
-          <Field label="摘要（可不填）">
+          <Field label={mode === "recipe" ? "备注（可不填）" : "摘要（可不填）"}>
             {(id) => <input id={id} className={INPUT} value={summary} onChange={(e) => setSummary(e.target.value)} maxLength={140} disabled={running} />}
           </Field>
         </div>
@@ -988,6 +1036,7 @@ export function PublishApp() {
 
         <input ref={picker} type="file" accept="image/*,video/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
         <input ref={stepPicker} type="file" accept="image/*" hidden onChange={(e) => onStepPhoto(e.target.files)} />
+        <input ref={finalPicker} type="file" accept="image/*" hidden onChange={(e) => onFinalPhoto(e.target.files)} />
 
         {mode === "album" ? (
         <div>
@@ -1092,6 +1141,89 @@ export function PublishApp() {
         </div>
         ) : (
         <div>
+          {/* 成品照片 */}
+          <div className="mb-5 rounded-2xl border border-border p-4">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-sm font-medium text-muted">
+                成品照片<span className="ml-2 text-faint">做好的样子，选一张</span>
+              </span>
+              <button type="button" onClick={() => finalPicker.current?.click()} disabled={running} className={cn(SECONDARY, "min-h-9 px-4 text-sm")}>
+                {finalPhoto.file || finalPhoto.existingUrl ? "换一张" : "选一张"}
+              </button>
+            </div>
+            {finalPhoto.preview && (
+              <div className="mt-3 flex items-center gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={finalPhoto.preview} alt="成品照片预览" className="h-24 w-32 rounded-xl object-cover" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (finalPhoto.preview?.startsWith("blob:")) URL.revokeObjectURL(finalPhoto.preview);
+                    setFinalPhoto({ file: null, preview: null, existingUrl: null });
+                  }}
+                  disabled={running}
+                  className="text-sm text-muted transition hover:text-foreground"
+                >
+                  移除
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* 食材准备 */}
+          <div className="mb-5 rounded-2xl border border-border p-4">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-sm font-medium text-muted">
+                食材准备<span className="ml-2 text-faint">按「名称 + 用量」一条条加</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setIngredients((prev) => [...prev, { id: uid(), name: "", amount: "" }])}
+                disabled={running}
+                className={cn(SECONDARY, "min-h-9 px-4 text-sm")}
+              >
+                加一条
+              </button>
+            </div>
+            {ingredients.length > 0 && (
+              <ul className="mt-3 space-y-2">
+                {ingredients.map((ing) => (
+                  <li key={ing.id} className="flex items-center gap-2">
+                    <input
+                      aria-label="食材名称"
+                      value={ing.name}
+                      onChange={(e) => setIngredients((prev) => prev.map((x) => (x.id === ing.id ? { ...x, name: e.target.value } : x)))}
+                      placeholder="食材，如：鸡翅中"
+                      maxLength={40}
+                      disabled={running}
+                      className="min-w-0 flex-[2] rounded-xl border border-border bg-background px-3 py-2 text-base outline-none transition placeholder:text-faint focus:border-accent disabled:opacity-60"
+                    />
+                    <input
+                      aria-label="食材用量"
+                      value={ing.amount}
+                      onChange={(e) => setIngredients((prev) => prev.map((x) => (x.id === ing.id ? { ...x, amount: e.target.value } : x)))}
+                      placeholder="用量，如：8 个"
+                      maxLength={40}
+                      disabled={running}
+                      className="min-w-0 flex-1 rounded-xl border border-border bg-background px-3 py-2 text-base outline-none transition placeholder:text-faint focus:border-accent disabled:opacity-60"
+                    />
+                    <button
+                      type="button"
+                      aria-label="删除这条食材"
+                      onClick={() => setIngredients((prev) => prev.filter((x) => x.id !== ing.id))}
+                      disabled={running}
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-border hover:text-foreground disabled:opacity-40"
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
           <div className="flex items-center justify-between gap-4">
             <span className="text-sm font-medium text-muted">
               做法步骤{steps.length > 0 && <span className="ml-2 text-faint">{steps.length} 步</span>}
@@ -1102,9 +1234,9 @@ export function PublishApp() {
           </div>
           {steps.length === 0 ? (
             <p className="mt-3 rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm leading-relaxed text-muted">
-              点「添加一步」，写下每一步的做法。
+              点「添加一步」，一句话写下这一步做什么。
               <br />
-              每一步可以配一张照片，成品照放第一步。
+              每一步可以配一张照片。
             </p>
           ) : (
             <ol className="mt-3 space-y-4">

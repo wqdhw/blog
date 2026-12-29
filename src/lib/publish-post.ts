@@ -37,6 +37,9 @@ export type PostLocation = {
 /** 食谱的一步：做法说明 + 可选的步骤照片（新文件名或已有地址） */
 export type PostStep = { text: string; photo?: string | null; photoUrl?: string | null };
 
+/** 食谱的一条食材：名称 + 用量 */
+export type PostIngredient = { name: string; amount?: string | null };
+
 /** 标签输入框的内容（逗号分隔）→ 标签列表 */
 export function parseTags(input: string): string[] {
   return [...new Set(input.split(/[,，]/).map((s) => s.trim()).filter(Boolean))];
@@ -55,6 +58,10 @@ export function buildPost(post: {
   /** kind: recipe 时写步骤，不写 media */
   kind?: "recipe";
   steps?: PostStep[];
+  /** kind: recipe 时的食材清单 */
+  ingredients?: PostIngredient[];
+  /** kind: recipe 的成品照片文件名（没有就取第一张步骤照片当封面） */
+  recipeCover?: string | null;
 }): string {
   const lines = [
     "---",
@@ -73,6 +80,13 @@ export function buildPost(post: {
       : null,
     post.location ? `locationDetail: ${post.location.detail}` : null,
     post.location ? `locationOverview: ${post.location.overview}` : null,
+    post.kind === "recipe" && post.recipeCover ? `cover: ${q(post.recipeCover)}` : null,
+    ...(post.kind === "recipe" && post.ingredients && post.ingredients.length > 0
+      ? [
+          "ingredients:",
+          ...post.ingredients.flatMap((ing) => [`  - name: ${q(ing.name)}`, ing.amount ? `    amount: ${q(ing.amount)}` : null]),
+        ]
+      : []),
     ...(post.steps && post.steps.length > 0
       ? ["steps:", ...post.steps.flatMap((s) => [`  - text: ${q(s.text)}`, s.photo ? `    photo: ${q(s.photo)}` : null, s.photoUrl ? `    photoUrl: ${q(s.photoUrl)}` : null])]
       : []),

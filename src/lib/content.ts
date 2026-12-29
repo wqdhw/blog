@@ -87,6 +87,8 @@ type RawFrontmatter = {
   locationOverview?: unknown;
   /** 食谱步骤 */
   steps?: unknown;
+  /** 食谱食材 */
+  ingredients?: unknown;
 };
 
 class ProblemList {
@@ -471,7 +473,24 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
         ? "album"
         : "article";
 
-  const cover = kind === "recipe" ? (steps.find((s) => s.photo)?.photo ?? null) : await loadCover(raw, post, title ?? post.slug, media, ctx);
+  // 食谱：食材清单 + 成品照片（cover 指定的文件优先，否则用第一张步骤照片当封面）
+  const ingredients = (Array.isArray(raw.ingredients) ? raw.ingredients : []).flatMap((ing) => {
+    if (!isRecord(ing)) return [];
+    const name = asString(ing.name);
+    if (!name) return [];
+    return [{ name, amount: asString(ing.amount) ?? "" }];
+  });
+  let cover: MediaItem | null = null;
+  if (kind === "recipe") {
+    const coverRef = asString(raw.cover);
+    if (coverRef) {
+      const abs = resolveInside(post.dir, coverRef);
+      cover = abs && (await exists(abs)) ? imageItem(await processedImage(abs, post, ctx), { caption: null, alt: "成品照片", original: null }) : null;
+    }
+    cover = cover ?? steps.find((s) => s.photo)?.photo ?? null;
+  } else {
+    cover = await loadCover(raw, post, title ?? post.slug, media, ctx);
+  }
 
   return {
     slug: post.slug,
@@ -492,6 +511,7 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
     locationDetail: asBool(raw.locationDetail) ?? true,
     locationOverview: asBool(raw.locationOverview) ?? false,
     steps,
+    ingredients,
     cover,
     media,
     photoCount: kind === "recipe" ? steps.filter((s) => s.photo).length : media.filter((m) => m.kind === "image").length,
@@ -526,6 +546,10 @@ type RemotePostJson = {
   location?: { text?: string; scope?: string; province?: string; city?: string; country?: string; specific?: string; detail?: boolean; overview?: boolean } | null;
   media?: RemoteMediaJson[];
   steps?: { text?: string; photo?: { src?: string; thumb?: string; small?: string; blur?: string | null; width?: number | null; height?: number | null } | null }[];
+  /** 食谱：食材清单 */
+  ingredients?: unknown;
+  /** 食谱：成品照片地址（字符串或带 src 的对象） */
+  cover?: unknown;
 };
 
 /** 站点域名的媒体代理地址：访客加载图片走自己的域名（国内稳），边缘缓存。 */
@@ -650,6 +674,20 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     text: typeof s.text === "string" ? s.text : `第 ${i + 1} 步`,
     photo: s.photo ? remoteMediaItem({ kind: "image", ...s.photo }, `第 ${i + 1} 步`) : null,
   }));
+  const ingredients = (Array.isArray(json.ingredients) ? json.ingredients : []).flatMap((ing) => {
+    if (!ing || typeof ing !== "object") return [];
+    const name = (ing as { name?: unknown }).name;
+    if (typeof name !== "string" || !name.trim()) return [];
+    const amount = (ing as { amount?: unknown }).amount;
+    return [{ name: name.trim(), amount: typeof amount === "string" ? amount.trim() : "" }];
+  });
+  // 食谱的成品照片：顶层 cover（字符串地址或带 src 的对象）
+  const recipeCover =
+    typeof json.cover === "string" && json.cover
+      ? remoteMediaItem({ kind: "image", src: json.cover }, "成品照片")
+      : json.cover && typeof json.cover === "object" && typeof (json.cover as { src?: unknown }).src === "string"
+        ? remoteMediaItem({ kind: "image", ...(json.cover as { src: string }) }, "成品照片")
+        : null;
   const location = resolveLocation(json.location ?? null);
   return {
     slug,
@@ -670,7 +708,8 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     locationDetail: location?.detail ?? false,
     locationOverview: location?.overview ?? false,
     steps,
-    cover: media.find((m) => m.cover) ?? media.find((m) => m.kind === "image") ?? media.find((m) => m.kind === "video") ?? null,
+    ingredients,
+    cover: recipeCover ?? media.find((m) => m.cover) ?? media.find((m) => m.kind === "image") ?? media.find((m) => m.kind === "video") ?? null,
     media,
     photoCount: media.filter((m) => m.kind === "image").length,
     videoCount: media.filter((m) => m.kind === "video").length,

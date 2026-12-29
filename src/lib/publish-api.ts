@@ -62,6 +62,9 @@ export async function publishViaRelay(
       caption?: string | null;
     }[];
     steps?: { text: string; photo?: string | null; photoUrl?: string | null }[];
+    ingredients?: { name: string; amount?: string | null }[];
+    recipeCover?: string | null;
+    recipeCoverUrl?: string | null;
     indexMd: string;
     files: RelayUploadedFile[];
     uploadId?: string;
@@ -106,6 +109,9 @@ export type RemotePost = {
     cover?: boolean;
   }[];
   steps: { text: string; photo: { src: string } | null }[];
+  ingredients: { name: string; amount?: string | null }[];
+  /** 食谱的成品照片地址（顶层 cover） */
+  cover: string | { src?: string } | null;
 };
 
 /** 读一篇已发布文章的完整内容（编辑模式用）。 */
