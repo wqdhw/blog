@@ -10,7 +10,6 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: "照片与视频", href: "/photos" },
       { label: "足迹", href: "/footprints" },
       { label: "五星食堂", href: "/canteen" },
-      { label: "反信息茧房", href: "/world" },
       { label: "文章", href: "/posts" },
       { label: "标签", href: "/tags" },
       { label: "留言板", href: "/guestbook" },
