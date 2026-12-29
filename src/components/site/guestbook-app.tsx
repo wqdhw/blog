@@ -1,0 +1,187 @@
+"use client";
+
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
+import { cn } from "@/lib/cn";
+import { getServerSettings, getSettings, subscribe } from "@/lib/publish-settings";
+
+type PublicMessage = { id: string; name: string; message: string; time: string };
+
+const INPUT =
+  "w-full rounded-xl border border-border bg-background px-4 py-3 text-base text-foreground outline-none transition placeholder:text-faint focus:border-accent";
+
+/** 时间显示：当天显示时刻，今年显示月日，更久显示完整日期。 */
+function timeLabel(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (sameDay) return `今天 ${hm}`;
+  if (d.getFullYear() === now.getFullYear()) return `${md} ${hm}`;
+  return `${d.getFullYear()}年${md}`;
+}
+
+/** 留言板：访客自由留言；站长设备（存过发布密码）可以删掉不当留言。 */
+export function GuestbookApp() {
+  const [messages, setMessages] = useState<PublicMessage[] | null>(null);
+  const [name, setName] = useState("");
+  const [message, setMessage] = useState("");
+  const [website, setWebsite] = useState(""); // 蜜罐字段，人类看不到
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  // 站长设备上存有发布密码 → 显示删除按钮
+  // 站长设备上存有发布密码 → 显示删除按钮（服务端快照无密码，水合后纠正）
+  const settings = useSyncExternalStore(subscribe, getSettings, getServerSettings);
+  const admin = !!settings.password;
+
+  useEffect(() => {
+    let alive = true;
+    fetch("/api/guestbook", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d: { messages?: PublicMessage[] }) => {
+        if (alive && Array.isArray(d.messages)) setMessages(d.messages);
+        else if (alive) setMessages([]);
+      })
+      .catch(() => alive && setMessages([]));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/guestbook", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, message, website }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string; messages?: PublicMessage[] } | null;
+      if (!res.ok || !data?.messages) throw new Error(data?.error ?? `留言接口返回 ${res.status}`);
+      setMessages(data.messages);
+      setMessage("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(id: string) {
+    if (deleting || !admin) return;
+    setDeleting(id);
+    setError(null);
+    try {
+      const settings = getSettings();
+      const res = await fetch("/api/guestbook", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: settings.password, id }),
+      });
+      const data = (await res.json().catch(() => null)) as { error?: string; messages?: PublicMessage[] } | null;
+      if (!res.ok || !data?.messages) throw new Error(data?.error ?? `接口返回 ${res.status}`);
+      setMessages(data.messages);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(null);
+    }
+  }
+
+  return (
+    <div className="mx-auto w-full max-w-3xl">
+      {/* 留言表单 */}
+      <form onSubmit={submit} autoComplete="off" className="rounded-3xl border border-border p-5 sm:p-8">
+        <div className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+          <label className="block">
+            <span className="text-sm font-medium text-muted">昵称</span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              maxLength={20}
+              placeholder="怎么称呼你"
+              disabled={busy}
+              className={cn(INPUT, "mt-2")}
+            />
+          </label>
+          <label className="block">
+            <span className="text-sm font-medium text-muted">留言</span>
+            <textarea
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+              maxLength={500}
+              rows={4}
+              placeholder="说点什么吧，打个招呼、提个建议都行"
+              disabled={busy}
+              className={cn(INPUT, "mt-2 resize-y")}
+            />
+          </label>
+        </div>
+        {/* 蜜罐：视觉隐藏，机器人会填 */}
+        <input
+          type="text"
+          name="website"
+          value={website}
+          onChange={(e) => setWebsite(e.target.value)}
+          tabIndex={-1}
+          autoComplete="off"
+          aria-hidden="true"
+          className="pointer-events-none absolute left-[-9999px] h-0 w-0 opacity-0"
+        />
+        {error && (
+          <p role="alert" className="mt-3 text-sm text-accent">
+            {error}
+          </p>
+        )}
+        <div className="mt-5 flex items-center justify-between gap-4">
+          <span className="text-xs text-faint">{message.length} / 500 · 同一个网络一分钟只能发一条</span>
+          <button
+            type="submit"
+            disabled={busy || !name.trim() || !message.trim()}
+            className="inline-flex min-h-12 items-center justify-center rounded-full bg-accent px-7 text-base font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {busy ? "发送中…" : "发表留言"}
+          </button>
+        </div>
+      </form>
+
+      {/* 留言列表 */}
+      <div className="mt-10">
+        {messages === null ? (
+          <p className="text-center text-sm text-faint">读取留言中…</p>
+        ) : messages.length === 0 ? (
+          <p className="rounded-3xl border border-dashed border-border px-6 py-12 text-center text-sm leading-relaxed text-muted">
+            还没有人留言，来做第一个吧。
+          </p>
+        ) : (
+          <ul className="space-y-4">
+            {messages.map((m) => (
+              <li key={m.id} className="rounded-3xl border border-border p-5 sm:p-6">
+                <div className="flex items-baseline justify-between gap-4">
+                  <span className="font-serif text-base font-bold">{m.name}</span>
+                  <span className="shrink-0 text-xs text-faint">{timeLabel(m.time)}</span>
+                </div>
+                <p className="mt-2 whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-foreground/90">{m.message}</p>
+                {admin && (
+                  <button
+                    type="button"
+                    onClick={() => void remove(m.id)}
+                    disabled={deleting !== null}
+                    className="mt-3 text-xs text-faint underline underline-offset-4 transition hover:text-accent disabled:opacity-40"
+                  >
+                    {deleting === m.id ? "删除中…" : "删除这条"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

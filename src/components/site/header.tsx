@@ -13,6 +13,7 @@ const NAV = [
   { href: "/photos", label: "照片与视频" },
   { href: "/canteen", label: "五星食堂" },
   { href: "/tags", label: "标签" },
+  { href: "/guestbook", label: "留言" },
   { href: "/about", label: "关于" },
 ];
 
@@ -70,7 +71,7 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
           {siteConfig.title}
         </Link>
 
-        <nav aria-label="主导航" className="hidden items-center gap-7 text-sm sm:flex">
+        <nav aria-label="主导航" className="hidden items-center gap-5 text-sm lg:gap-7 sm:flex">
           {NAV.map((item) => {
             const active =
               item.href === "/" ? pathname === "/" : pathname === item.href || pathname.startsWith(`${item.href}/`);

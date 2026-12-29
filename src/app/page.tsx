@@ -5,13 +5,21 @@ import { ArticleList } from "@/components/site/article-list";
 import { MediaGrid } from "@/components/site/media-card";
 import { SectionHeading } from "@/components/site/section-heading";
 import { MoreLink } from "@/components/site/more-link";
-import { getFeaturedPost, getRecentPosts } from "@/lib/content";
+import { getFeaturedPost, listPosts } from "@/lib/content";
 import { siteConfig } from "@/site.config";
 
+/** 区块里没有内容时的占位提示。 */
+function EmptyLine({ text }: { text: string }) {
+  return <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted">{text}</p>;
+}
+
 export default async function HomePage() {
-  const [featured, recent] = await Promise.all([getFeaturedPost(), getRecentPosts(12)]);
-  const articles = recent.filter((p) => p.kind === "article").slice(0, 5);
-  const albums = recent.filter((p) => p.kind === "album").slice(0, 4);
+  const [featured, albumsRes, recipesRes, articlesRes] = await Promise.all([
+    getFeaturedPost(),
+    listPosts({ kind: "album", page: 1, perPage: 4 }),
+    listPosts({ kind: "recipe", page: 1, perPage: 3 }),
+    listPosts({ kind: "article", page: 1, perPage: 5 }),
+  ]);
 
   return (
     <PageShell overlay={!!featured}>
@@ -44,17 +52,25 @@ export default async function HomePage() {
         </>
       )}
 
+      <section className="band-alt bg-[#f6f6f7] py-16 dark:bg-[#111111] sm:py-24">
+        <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
+          <SectionHeading script="gallery" title="照片与视频" subtitle="图集：点开看大图，手机上可以滑动" />
+          {albumsRes.items.length > 0 ? <MediaGrid posts={albumsRes.items} priorityCount={2} /> : <EmptyLine text="还没有发过照片或视频。" />}
+          <MoreLink href="/photos">进入照片墙</MoreLink>
+        </div>
+      </section>
+
       <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
-        <SectionHeading script="latest" title="最新文章" subtitle="学习笔记、想法和记录" />
-        <ArticleList posts={articles} />
-        <MoreLink href="/posts">全部文章</MoreLink>
+        <SectionHeading script="canteen" title="五星食堂" subtitle="家常菜谱，一步一步照着做" />
+        {recipesRes.items.length > 0 ? <MediaGrid posts={recipesRes.items} /> : <EmptyLine text="还没有写过菜谱。发一条「五星食堂」试试。" />}
+        <MoreLink href="/canteen">进入五星食堂</MoreLink>
       </section>
 
       <section className="band-alt bg-[#f6f6f7] py-16 dark:bg-[#111111] sm:py-24">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
-          <SectionHeading script="gallery" title="照片与视频" subtitle="图集：点开看大图，手机上可以滑动" />
-          <MediaGrid posts={albums} />
-          <MoreLink href="/photos">进入照片墙</MoreLink>
+          <SectionHeading script="latest" title="最新文章" subtitle="学习笔记、想法和记录" />
+          {articlesRes.items.length > 0 ? <ArticleList posts={articlesRes.items} /> : <EmptyLine text="还没有写过文章。" />}
+          <MoreLink href="/posts">全部文章</MoreLink>
         </div>
       </section>
 
