@@ -61,7 +61,7 @@ export default async function HomePage() {
 
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
-          <SectionHeading script="gallery" title="照片与视频" />
+          <SectionHeading script="shutter" title="快门手记" />
           {albumsRes.items.length > 0 ? (
             <>
               <MediaStrip posts={albumsRes.items} priorityCount={2} />
