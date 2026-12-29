@@ -4,7 +4,7 @@ import { cn } from "@/lib/cn";
 
 const SECTION: Record<PostKind, { href: string; label: string }> = {
   article: { href: "/posts", label: "文章" },
-  album: { href: "/photos", label: "照片与视频" },
+  album: { href: "/photos", label: "快门手记" },
   recipe: { href: "/canteen", label: "五星食堂" },
 };
 
