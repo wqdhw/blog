@@ -342,7 +342,7 @@ export async function POST(req: Request) {
       const uploadId = typeof body.uploadId === "string" && body.uploadId ? body.uploadId : "direct";
       for (const f of rawFiles) {
         const name = typeof f?.name === "string" ? f.name : "";
-        if (!/^[^/\]+\.[A-Za-z0-9]+$/.test(name) || name.includes("..")) return json({ error: `文件名不对：${name.slice(0, 40)}` }, 400);
+        if (!/^[^/\\]+\.[A-Za-z0-9]+$/.test(name) || name.includes("..")) return json({ error: `文件名不对：${name.slice(0, 40)}` }, 400);
         const contentType = typeof f?.contentType === "string" && f.contentType ? f.contentType : "application/octet-stream";
         const url = await presignPutUrl(`uploads/${uploadId}/${name}`, contentType, 3600);
         if (!url) return json({ mode: "legacy" }, 200);
