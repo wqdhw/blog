@@ -606,12 +606,25 @@ async function getRemoteContentVersion(): Promise<string | null> {
   try {
     const { blobs } = await list({ prefix: "posts/version", limit: 1 });
     if (blobs.length === 0) return null;
-    const res = await fetch(blobs[0].url, { cache: "no-store" });
+    // 加时间戳穿透对象存储 CDN：版本戳必须拿到最新值，旧值会让整站内容缓存不刷新
+    const bust = blobs[0].url.includes("?") ? "&" : "?";
+    const res = await fetch(`${blobs[0].url}${bust}t=${Date.now()}`, { cache: "no-store" });
     if (!res.ok) return null;
     return (await res.text()).trim();
   } catch {
     return null;
   }
+}
+
+/** 取一篇对象存储的文章 JSON：对象存储 CDN 有短暂旧缓存，失败重试一次（穿透参数）。 */
+async function fetchPostJson(url: string): Promise<RemotePostJson> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const bust = attempt === 0 ? "" : `${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
+    const res = await fetch(`${url}${bust}`, { cache: "no-store" });
+    if (res.ok) return (await res.json()) as RemotePostJson;
+    if (res.status === 404) break;
+  }
+  throw new Error(`读取失败：${url}`);
 }
 
 async function getRemotePosts(): Promise<Post[]> {
@@ -621,9 +634,7 @@ async function getRemotePosts(): Promise<Post[]> {
   for (const b of blobs) {
     if (!b.pathname.endsWith(".json")) continue;
     try {
-      const res = await fetch(b.url, { cache: "no-store" });
-      if (!res.ok) continue;
-      const json = (await res.json()) as RemotePostJson;
+      const json = await fetchPostJson(b.url);
       const post = remotePostFromJson(json);
       if (post && !post.draft) posts.push(post);
     } catch {
