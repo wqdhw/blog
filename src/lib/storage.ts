@@ -98,12 +98,17 @@ function nasHeaders(extra: Record<string, string> = {}): Record<string, string> 
 
 export type StorageEntry = { pathname: string; url: string; uploadedAt: Date };
 
+/** 存储路径按段编码拼成 URL（中文路径必须编码，否则签名与实际请求不一致）。 */
+function encodeS3Path(pathname: string): string {
+  return pathname.split("/").map((seg) => encodeURIComponent(seg)).join("/");
+}
+
 /** 读一个文件的原始字节；不存在返回 null。 */
 export async function storageGet(pathname: string): Promise<Uint8Array<ArrayBuffer> | null> {
   // S3 兼容后端（Cloudflare R2 / 阿里云 OSS）：签名 GET，直连源存储
   const config = s3Config();
   if (config) {
-    const res = await config.client.fetch(`${config.base}/${pathname}`, { headers: { "Cache-Control": "no-store" } });
+    const res = await config.client.fetch(`${config.base}/${encodeS3Path(pathname)}`, { headers: { "Cache-Control": "no-store" } });
     if (!res.ok) return null;
     return new Uint8Array(await res.arrayBuffer());
   }
