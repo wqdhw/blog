@@ -136,6 +136,59 @@ function mixCandidates(lists: Candidate[][], perSource: number, total: number): 
   return out;
 }
 
+/**
+ * 宽容 JSON 解析。GLM 常在字符串值里写真实换行（没有转义成 
+），标准 JSON.parse 会直接拒绝；
+ * 这里逐字符扫描，字符串内部的裸控制字符转义掉再解析。
+ */
+function parseLooseJson(text: string): { title?: unknown; body?: unknown; summary?: unknown } | null {
+  const attempt = (input: string): unknown => {
+    try {
+      return JSON.parse(input);
+    } catch {
+      return null;
+    }
+  };
+  let parsed = attempt(text);
+  if (parsed !== null) return parsed as { title?: unknown; body?: unknown; summary?: unknown };
+  let out = "";
+  let inStr = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inStr) {
+      if (ch === "\\") {
+        out += ch + (text[i + 1] ?? "");
+        i++;
+        continue;
+      }
+      if (ch === '"') {
+        inStr = false;
+        out += ch;
+        continue;
+      }
+      const code = ch.charCodeAt(0);
+      if (code === 10) {
+        out += "\n";
+        continue;
+      }
+      if (code === 13) {
+        out += "\r";
+        continue;
+      }
+      if (code === 9) {
+        out += "\t";
+        continue;
+      }
+      out += ch;
+    } else {
+      if (ch === '"') inStr = true;
+      out += ch;
+    }
+  }
+  parsed = attempt(out);
+  return parsed !== null ? (parsed as { title?: unknown; body?: unknown; summary?: unknown }) : null;
+}
+
 /** 调 GLM Flash 把候选写成一篇反信息茧房专栏；失败带原因回来方便排查 */
 async function writeColumn(
   candidates: Candidate[],
@@ -194,8 +247,8 @@ ${list}
   const content = data?.choices?.[0]?.message?.content ?? "";
   const match = content.match(/\{[\s\S]*\}/);
   if (!match) return { ok: false, detail: `响应里没有 JSON：${content.slice(0, 220)}` };
-  try {
-    const parsed = JSON.parse(match[0]) as { title?: unknown; body?: unknown; summary?: unknown };
+  const parsed = parseLooseJson(match[0]);
+  if (parsed) {
     if (typeof parsed.title !== "string" || typeof parsed.body !== "string" || !parsed.title.trim() || !parsed.body.trim()) {
       return { ok: false, detail: `JSON 缺字段：${match[0].slice(0, 220)}` };
     }
@@ -205,9 +258,8 @@ ${list}
       body: parsed.body,
       summary: typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 140) : "",
     };
-  } catch (err) {
-    return { ok: false, detail: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}` };
   }
+  return { ok: false, detail: `JSON 解析失败（含宽容模式）：${match[0].slice(0, 220)}` };
 }
 
 /** 北京时间的日期串（一天一篇，同一天重复触发直接跳过） */
