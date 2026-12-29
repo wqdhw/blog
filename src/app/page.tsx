@@ -8,6 +8,7 @@ import { MoreLink } from "@/components/site/more-link";
 import { getFeaturedPost, listPosts, getContent } from "@/lib/content";
 import { siteConfig } from "@/site.config";
 import { AnniversaryBadge } from "@/components/site/anniversary-badge";
+import { UnseenBadge } from "@/components/site/unseen";
 import { CHINA_PROVINCES, CHINA_VIEWBOX } from "@/lib/china-map-data";
 
 /** 区块里没有内容时的占位提示。 */
@@ -24,6 +25,11 @@ export default async function HomePage() {
     getContent(),
   ]);
   const litProvinces = [...new Set(content.posts.map((p) => p.locationProvince).filter((p): p is string => !!p))];
+  // 各栏目全部内容的发布时间：首页入口的「没看」徽章用（和访客上次来看比）
+  const epoch = (p: { publishedAt: Date }) => p.publishedAt.getTime();
+  const albumDates = content.posts.filter((p) => p.kind === "album").map(epoch);
+  const recipeDates = content.posts.filter((p) => p.kind === "recipe").map(epoch);
+  const articleDates = content.posts.filter((p) => p.kind === "article").map(epoch);
 
   return (
     <PageShell overlay={!!featured}>
@@ -57,7 +63,7 @@ export default async function HomePage() {
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
           <SectionHeading script="gallery" title="照片与视频" />
           {albumsRes.items.length > 0 ? <MediaGrid posts={albumsRes.items} priorityCount={2} /> : <EmptyLine text="还没有发过照片或视频。" />}
-          <MoreLink href="/photos">进入照片墙</MoreLink>
+          <MoreLink href="/photos">进入照片墙<UnseenBadge kind="photos" dates={albumDates} unit="组" /></MoreLink>
         </div>
       </section>
 
@@ -93,13 +99,13 @@ export default async function HomePage() {
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <SectionHeading script="canteen" title="五星食堂" />
         {recipesRes.items.length > 0 ? <MediaGrid posts={recipesRes.items} /> : <EmptyLine text="还没有写过菜谱。发一条「五星食堂」试试。" />}
-        <MoreLink href="/canteen">进入五星食堂</MoreLink>
+        <MoreLink href="/canteen">进入五星食堂<UnseenBadge kind="canteen" dates={recipeDates} unit="道" /></MoreLink>
       </section>
 
       <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
         <SectionHeading script="latest" title="最新文章" />
         {articlesRes.items.length > 0 ? <ArticleList posts={articlesRes.items} /> : <EmptyLine text="还没有写过文章。" />}
-        <MoreLink href="/posts">全部文章</MoreLink>
+        <MoreLink href="/posts">全部文章<UnseenBadge kind="posts" dates={articleDates} unit="篇" /></MoreLink>
       </section>
     </PageShell>
   );
