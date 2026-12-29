@@ -5,8 +5,10 @@ import { ArticleList } from "@/components/site/article-list";
 import { MediaGrid } from "@/components/site/media-card";
 import { SectionHeading } from "@/components/site/section-heading";
 import { MoreLink } from "@/components/site/more-link";
-import { getFeaturedPost, listPosts } from "@/lib/content";
+import { getFeaturedPost, listPosts, getContent } from "@/lib/content";
 import { siteConfig } from "@/site.config";
+import { AnniversaryBadge } from "@/components/site/anniversary-badge";
+import { CHINA_PROVINCES, CHINA_VIEWBOX } from "@/lib/china-map-data";
 
 /** 区块里没有内容时的占位提示。 */
 function EmptyLine({ text }: { text: string }) {
@@ -14,12 +16,14 @@ function EmptyLine({ text }: { text: string }) {
 }
 
 export default async function HomePage() {
-  const [featured, albumsRes, recipesRes, articlesRes] = await Promise.all([
+  const [featured, albumsRes, recipesRes, articlesRes, content] = await Promise.all([
     getFeaturedPost(),
     listPosts({ kind: "album", page: 1, perPage: 4 }),
     listPosts({ kind: "recipe", page: 1, perPage: 3 }),
     listPosts({ kind: "article", page: 1, perPage: 5 }),
+    getContent(),
   ]);
+  const litProvinces = [...new Set(content.posts.map((p) => p.locationProvince).filter((p): p is string => !!p))];
 
   return (
     <PageShell overlay={!!featured}>
@@ -43,6 +47,12 @@ export default async function HomePage() {
         </section>
       )}
 
+      {siteConfig.anniversary && (
+        <section aria-label="在一起计时" className="py-8 sm:py-10">
+          <AnniversaryBadge date={siteConfig.anniversary} />
+        </section>
+      )}
+
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
           <SectionHeading script="gallery" title="照片与视频" />
@@ -52,27 +62,44 @@ export default async function HomePage() {
       </section>
 
       <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
+        <SectionHeading script="footprints" title="足迹" />
+        <div className="rounded-3xl border border-border bg-card p-3 sm:p-6">
+          <svg viewBox={CHINA_VIEWBOX} aria-hidden="true" className="mx-auto block h-auto w-full max-w-sm">
+            {CHINA_PROVINCES.map((p) =>
+              p.name === "南海诸岛" ? (
+                <path key={p.adcode} d={p.path} fill="none" stroke="var(--faint)" strokeWidth={4} strokeDasharray="18 12" />
+              ) : (
+                <path
+                  key={p.adcode}
+                  d={p.path}
+                  fill={litProvinces.includes(p.name) ? "var(--accent)" : "var(--accent-soft)"}
+                  fillOpacity={litProvinces.includes(p.name) ? 0.85 : 0.9}
+                  fillRule="evenodd"
+                  stroke={litProvinces.includes(p.name) ? "var(--accent)" : "var(--border)"}
+                  strokeWidth={0.6}
+                  strokeLinejoin="round"
+                />
+              ),
+            )}
+          </svg>
+          <p className="mt-4 text-center text-sm text-muted">
+            已点亮 <span className="font-serif text-xl font-bold text-accent">{litProvinces.length}</span>
+            <span className="text-faint"> / 34 个省级行政区</span>
+          </p>
+        </div>
+        <MoreLink href="/footprints">看足迹地图</MoreLink>
+      </section>
+
+      <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <SectionHeading script="canteen" title="五星食堂" />
         {recipesRes.items.length > 0 ? <MediaGrid posts={recipesRes.items} /> : <EmptyLine text="还没有写过菜谱。发一条「五星食堂」试试。" />}
         <MoreLink href="/canteen">进入五星食堂</MoreLink>
       </section>
 
-      <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
-        <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
-          <SectionHeading script="latest" title="最新文章" />
-          {articlesRes.items.length > 0 ? <ArticleList posts={articlesRes.items} /> : <EmptyLine text="还没有写过文章。" />}
-          <MoreLink href="/posts">全部文章</MoreLink>
-        </div>
-      </section>
-
       <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
-        <div className="max-w-xl">
-          <div className="font-script text-3xl text-accent">about</div>
-          <p className="mt-3 font-serif text-2xl font-semibold leading-relaxed sm:text-3xl">{siteConfig.description}</p>
-          <Link href="/about" className="mt-8 inline-flex items-center gap-2 text-sm text-muted transition hover:text-accent">
-            关于本站 <span aria-hidden="true">→</span>
-          </Link>
-        </div>
+        <SectionHeading script="latest" title="最新文章" />
+        {articlesRes.items.length > 0 ? <ArticleList posts={articlesRes.items} /> : <EmptyLine text="还没有写过文章。" />}
+        <MoreLink href="/posts">全部文章</MoreLink>
       </section>
     </PageShell>
   );
