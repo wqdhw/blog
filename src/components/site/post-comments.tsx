@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { cn } from "@/lib/cn";
 import { getServerSettings, getSettings, subscribe } from "@/lib/publish-settings";
