@@ -679,7 +679,7 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
 }
 
 /** 读取对象存储里的版本戳；读不到就返回 null（当作没有远程内容）。 */
-export async function getRemoteContentVersion(): Promise<string | null> {
+async function getRemoteContentVersion(): Promise<string | null> {
   try {
     const text = await storageGetText("posts/version");
     return text?.trim() || null;
@@ -688,7 +688,7 @@ export async function getRemoteContentVersion(): Promise<string | null> {
   }
 }
 
-export async function getRemotePosts(): Promise<Post[]> {
+async function getRemotePosts(): Promise<Post[]> {
   const entries = await storageList("posts/", 1000);
   const posts: Post[] = [];
   for (const entry of entries) {
