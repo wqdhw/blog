@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useId,  useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
@@ -145,9 +145,8 @@ export function PublishApp() {
 
   const [title, setTitle] = useState("");
   const [date, setDate] = useState(() => localDate());
-  // 还没输入过标签时，跟着设置里保存的常用标签走
+  // 标签：默认自动生成（见下面 suggestedTags），手改过就以手改为准
   const [tagsDraft, setTagsDraft] = useState<string | null>(null);
-  const tags = tagsDraft ?? settings.tags;
   const [summary, setSummary] = useState("");
   /** 拍摄地点：省/市从级联选择器选（EXIF 解析后自动选中），具体位置可手动补充 */
   const [locScope, setLocScope] = useState<"domestic" | "overseas">("domestic");
@@ -166,6 +165,17 @@ export function PublishApp() {
   const [items, setItems] = useState<Item[]>([]);
   /** 发布类型：照片/视频（图集）还是五星食堂的食谱 */
   const [mode, setMode] = useState<"album" | "recipe">("album");
+  // 自动标签：食谱打「食谱」，图集打「照片/视频」，再带上拍摄地（省或国家）；
+  // 没手改过就跟着内容实时变，手改过就完全听用户的
+  const suggestedTags = useMemo(() => {
+    const out: string[] = [];
+    if (mode === "recipe") out.push("食谱");
+    else out.push(items.some((m) => m.kind === "video") ? "视频" : "照片");
+    const place = (locScope === "overseas" ? locCountry : locProvince).trim();
+    if (place) out.push(place);
+    return [...new Set(out.filter(Boolean))];
+  }, [mode, items, locScope, locCountry, locProvince]);
+  const tags = tagsDraft ?? suggestedTags.join(", ");
   /** 食谱步骤 */
   const [steps, setSteps] = useState<Step[]>([]);
   /** 食谱食材清单 */
@@ -560,7 +570,6 @@ export function PublishApp() {
 
     const controller = new AbortController();
     stopper.current = controller;
-    saveSettings({ tags });
     const uploadId = uid();
     const totalSteps = mode === "recipe" ? steps.filter((s) => s.text.trim()).length : items.length;
     setPhase({ status: "running", done: 0, total: totalSteps, label: "准备中…" });
@@ -894,7 +903,7 @@ export function PublishApp() {
           </Field>
         </div>
         <div className={cn("grid gap-4 sm:grid-cols-[10rem_1fr]", running && "opacity-60")}>
-          <Field label="标签" hint="逗号分隔">
+          <Field label="标签" hint="按内容自动生成，逗号分隔，可改">
             {(id, hintId) => (
               <input
                 id={id}
@@ -902,7 +911,7 @@ export function PublishApp() {
                 className={INPUT}
                 value={tags}
                 onChange={(e) => setTagsDraft(e.target.value)}
-                placeholder="摄影, 生活"
+                placeholder={suggestedTags.join(", ") || "照片"}
                 disabled={running}
               />
             )}
