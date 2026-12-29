@@ -6,7 +6,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { cache } from "react";
-import { storageGetText, storageGetJson, storageList } from "@/lib/storage";
+import { s3ForTarget, storageGetText, storageGetJson, storageList } from "@/lib/storage";
 import YAML from "yaml";
 import { siteConfig } from "@/site.config";
 import {
@@ -527,6 +527,8 @@ type RemotePostJson = {
 
 /** 站点域名的媒体代理地址：访客加载图片走自己的域名（国内稳），边缘缓存。 */
 function mediaProxyUrl(blobUrl: string): string {
+  // S3 公共读桶（阿里云 OSS）国内直连最快：跳过代理直接用源地址
+  if (s3ForTarget(blobUrl)) return blobUrl;
   return `/api/media?u=${encodeURIComponent(blobUrl)}`;
 }
 

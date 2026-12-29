@@ -22,7 +22,7 @@
  *
  * 整个流程不经过 GitHub。
  */
-import { storageDel, storageGet, storageGetJson, storageList, storagePut, storagePutText, type StorageEntry } from "@/lib/storage";
+import { directPublicUrl, presignPutUrl, s3ConfigAvailable, storageCopy, storageDel, storageGet, storageGetJson, storageList, storagePut, storagePutText, type StorageEntry } from "@/lib/storage";
 import { revalidatePath } from "next/cache";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { citiesOf, PROVINCE_NAMES } from "@/lib/china-regions";
@@ -60,6 +60,7 @@ type Payload = {
   rebuild?: unknown;
   get?: unknown;
   update?: unknown;
+  presign?: unknown;
   slug?: unknown;
 };
 
@@ -145,6 +146,21 @@ function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok
 /** 把新上传的文件写进对象存储（media/<slug>/），返回 文件名 → 公开地址。出错抛异常。 */
 async function writeIncomingFiles(incomingFiles: IncomingFile[], slug: string, uploadId: string): Promise<Map<string, string>> {
   const urls = new Map<string, string>();
+
+  // 直传模式：所有文件都只有名字（浏览器已经直接 PUT 进 uploads/<uploadId>/），
+  // 服务端做一次存储内复制挪到 media/<slug>/，再清掉临时文件
+  if (incomingFiles.length > 0 && incomingFiles.every((f) => typeof f.data !== "string" && typeof f.chunks !== "number")) {
+    for (const f of incomingFiles) {
+      const name = f.name as string;
+      const from = `uploads/${uploadId}/${name}`;
+      const to = `media/${slug}/${name}`;
+      await storageCopy(from, to);
+      urls.set(name, directPublicUrl(to) ?? to);
+    }
+    await storageDel(incomingFiles.map((f) => `uploads/${uploadId}/${f.name as string}`));
+    return urls;
+  }
+
   for (const f of incomingFiles) {
     const name = f.name as string;
     let bytes: Uint8Array<ArrayBuffer>;
@@ -172,7 +188,7 @@ async function writeIncomingFiles(incomingFiles: IncomingFile[], slug: string, u
       }
     }
     const entry = await storagePut(`media/${slug}/${name}`, bytes);
-    urls.set(name, entry.url);
+    urls.set(name, directPublicUrl(`media/${slug}/${name}`) ?? entry.url);
     // 清理已拼装的分块
     if (chunkPaths.length > 0) await storageDel(chunkPaths);
   }
@@ -309,10 +325,35 @@ export async function POST(req: Request) {
   if (body.verify === true) return json({ ok: true }, 200);
 
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
-    return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
+    // S3 兼容后端（R2/OSS）不受这个限制
+    if (!s3ConfigAvailable()) {
+      return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
+    }
   }
 
   const slugFromBody = asString(body.slug);
+
+  // ---- 预签名模式：返回一批直传地址，浏览器直接把大文件 PUT 进存储 ----
+  if (body.presign === true) {
+    const rawFiles = Array.isArray(body.files) ? (body.files as { name?: unknown; contentType?: unknown }[]) : [];
+    if (rawFiles.length === 0 || rawFiles.length > 200) return json({ error: "文件数量不对" }, 400);
+    const uploads: { name: string; url: string }[] = [];
+    try {
+      const uploadId = typeof body.uploadId === "string" && body.uploadId ? body.uploadId : "direct";
+      for (const f of rawFiles) {
+        const name = typeof f?.name === "string" ? f.name : "";
+        if (!/^[^/\]+\.[A-Za-z0-9]+$/.test(name) || name.includes("..")) return json({ error: `文件名不对：${name.slice(0, 40)}` }, 400);
+        const contentType = typeof f?.contentType === "string" && f.contentType ? f.contentType : "application/octet-stream";
+        const url = await presignPutUrl(`uploads/${uploadId}/${name}`, contentType, 3600);
+        if (!url) return json({ mode: "legacy" }, 200);
+        uploads.push({ name, url });
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `生成直传地址失败：${message.slice(0, 160)}` }, 500);
+    }
+    return json({ mode: "direct", uploads }, 200);
+  }
 
   // ---- 读取模式：返回一篇文章的完整 JSON（编辑表单回填用） ----
   if (body.get === true) {

@@ -320,6 +320,49 @@ export function PublishApp() {
     setPhase({ status: "idle" });
   }
 
+  /** 问服务器要一个预签名直传地址；返回 null 表示当前存储不支持直传（走旧流程）。 */
+  async function probeDirectUpload(password: string, uploadId: string, name: string, contentType: string): Promise<boolean> {
+    const res = await fetch("/api/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password, presign: true, uploadId, files: [{ name, contentType }] }),
+    });
+    const data = (await res.json().catch(() => null)) as { mode?: string; error?: string } | null;
+    if (!res.ok || !data) throw new Error(data?.error ?? `直传协商失败 ${res.status}`);
+    return data.mode === "direct";
+  }
+
+  /** 直接把文件 PUT 进对象存储（带进度回调）。 */
+  function xhrPut(url: string, blob: Blob, contentType: string, onProgress?: (label: string) => void, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("PUT", url);
+      xhr.setRequestHeader("Content-Type", contentType);
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && onProgress) onProgress(`已上传 ${Math.round((e.loaded / e.total) * 100)}%`);
+      };
+      xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`直传失败：HTTP ${xhr.status}`)));
+      xhr.onerror = () => reject(new Error("直传失败：网络错误"));
+      signal?.addEventListener("abort", () => xhr.abort());
+      xhr.send(blob);
+    });
+  }
+
+  /** 直传一个文件：先拿预签名地址，再浏览器直 PUT。 */
+  async function directUploadToStorage(password: string, uploadId: string, blob: Blob, name: string, contentType: string, signal: AbortSignal | undefined, onProgress?: (label: string) => void) {
+    const res = await fetch("/api/publish", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password, presign: true, uploadId, files: [{ name, contentType }] }),
+    });
+    const data = (await res.json().catch(() => null)) as { mode?: string; uploads?: { name: string; url: string }[]; error?: string } | null;
+    if (!res.ok || !data) throw new Error(data?.error ?? `直传协商失败 ${res.status}`);
+    if (data.mode !== "direct") throw new Error("直传不可用");
+    const upload = data.uploads?.[0];
+    if (!upload?.url) throw new Error("直传地址缺失");
+    await xhrPut(upload.url, blob, contentType, onProgress, signal);
+  }
+
   /** 出错后返回修改：这次的进度清零，再点发布会重新处理 */
   function backToEdit() {
     setItems((prev) => prev.map((item) => ({ ...item, state: "waiting" as const, note: undefined })));
@@ -453,7 +496,18 @@ export function PublishApp() {
       // 平台限制单请求约 4.5 MB：小文件虽然能内联，也要算总量，
       // 超出预算的自动改走分块上传（一次发十几张小照片也不会 413）
       let inlineBytes = 0;
+      // 直传模式：S3 兼容存储（阿里云 OSS）时，手机直接把文件 PUT 进存储，
+      // 不经过 Vercel 的服务器——快，也没有函数执行时限
+      let directMode: boolean | null = null;
       const pushFile = async (blob: Blob, name: string, onProgress?: (label: string) => void) => {
+        if (directMode === null) {
+          directMode = await probeDirectUpload(settings.password, uploadId, name, blob.type || "application/octet-stream");
+        }
+        if (directMode) {
+          await directUploadToStorage(settings.password, uploadId, blob, name, blob.type || "application/octet-stream", controller.signal, onProgress);
+          files.push({ name });
+          return;
+        }
         if (blob.size <= INLINE_MAX && inlineBytes + blob.size <= INLINE_BUDGET) {
           inlineBytes += blob.size;
           files.push({ name, data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())) });

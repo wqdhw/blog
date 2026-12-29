@@ -60,6 +60,7 @@ function s3Config(): S3Config | null {
 }
 
 export const usingR2 = () => !!s3Config();
+export const s3ConfigAvailable = () => !!s3Config();
 
 /** 给媒体代理用：判断某个完整 URL 是不是当前 S3 后端的地址（是则返回签名客户端）。 */
 export function s3ForTarget(target: string): { client: AwsClient } | null {
@@ -189,6 +190,34 @@ export async function storagePutText(pathname: string, text: string, contentType
   return storagePut(pathname, new TextEncoder().encode(text), contentType);
 }
 
+/**
+ * 预签名直传地址（仅 S3 兼容后端支持）：浏览器拿着这个地址直接把文件 PUT 进存储，
+ * 大文件不再绕道 Vercel 的服务器（国内手机 → 国内 OSS，快且不受函数执行时限约束）。
+ * 非对象存储后端返回 null（调用方退回原有的中转流程）。
+ */
+export async function presignPutUrl(pathname: string, contentType: string, expiresIn = 3600): Promise<string | null> {
+  const config = s3Config();
+  if (!config) return null;
+  const target = `${config.base}/${pathname.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+  const signed = await config.client.sign(new Request(`${target}?X-Amz-Expires=${expiresIn}`, { method: "PUT" }), {
+    aws: { signQuery: true },
+  });
+  return signed.url;
+}
+
+/** 访客/页面加载文件的地址：S3 兼容后端（公共读桶）直接用源地址，其他后端由调用方代理。 */
+export function directPublicUrl(pathname: string): string | null {
+  const config = s3Config();
+  if (!config) return null;
+  return `${config.base}/${pathname.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+}
+
+/** 存储里是否存在某个文件（S3 用 HEAD 语义的 GET 判断）。 */
+export async function storageExists(pathname: string): Promise<boolean> {
+  const bytes = await storageGet(pathname);
+  return bytes !== null;
+}
+
 /** 列出某前缀下的文件（新→旧按上传时间排好）。 */
 export async function storageList(prefix: string, limit = 1000): Promise<StorageEntry[]> {
   if (usingR2()) {
@@ -235,6 +264,22 @@ export async function storageList(prefix: string, limit = 1000): Promise<Storage
   }
   const { blobs } = await list({ prefix, limit, token: blobToken() });
   return blobs.map((b) => ({ pathname: b.pathname, url: b.url, uploadedAt: new Date(b.uploadedAt) }));
+}
+
+/** S3 服务端复制：把直传上来的文件挪到正式位置（数据不经过服务器）。 */
+export async function storageCopy(fromPath: string, toPath: string): Promise<void> {
+  const config = s3Config();
+  if (!config) throw new Error("存储未配置复制能力");
+  const bucketName = config.base.split("/").pop() ?? "";
+  const source = `/${bucketName}/${fromPath.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`;
+  const res = await config.client.fetch(`${config.base}/${toPath.split("/").map((seg) => encodeURIComponent(seg)).join("/")}`, {
+    method: "PUT",
+    headers: { "x-amz-copy-source": source },
+  });
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(`存储复制失败：HTTP ${res.status} ${detail.slice(0, 160)}`);
+  }
 }
 
 export async function storageDel(pathnames: string[]): Promise<void> {
