@@ -6,7 +6,7 @@ import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
 import { bytesToBase64, deletePublishedPost, fetchPublishedPost, INLINE_BUDGET, INLINE_MAX, listPublishedPosts, publishViaRelay, uploadChunksToRelay, verifyPassword, type PublishedPostInfo, type RelayUploadedFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
-import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, readVideoGeo, readVideoTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
+import { extOf, grabPoster, keepOriginal, localDate, makeVideoFallbackPoster, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, readVideoGeo, readVideoTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
 type Item = {
@@ -478,7 +478,14 @@ export function PublishApp() {
                 poster = `${number}-poster.jpg`;
                 await pushFile(frame.blob, poster);
               } catch {
-                // 抽不出封面帧也能发布，页面上显示占位
+                // 抽帧失败（iPhone「高效」编码常见）：画一张设计感封面，保证列表里永远有封面
+                try {
+                  const art = await makeVideoFallbackPoster();
+                  poster = `${number}-poster.jpg`;
+                  await pushFile(art.blob, poster);
+                } catch {
+                  // 连画布都没有就保持无封面，页面显示占位
+                }
               }
               media.push({ file, poster, caption: item.caption.trim() || null });
             }

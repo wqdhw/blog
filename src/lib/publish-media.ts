@@ -227,25 +227,150 @@ function waitFor(target: EventTarget, ok: string): Promise<void> {
   });
 }
 
-/** 抽视频的一帧作封面，不超过 1280 像素。 */
+/** 粗略判断画面是不是纯黑/纯白（开头黑帧）：稀疏采样亮度，几乎无变化就算空白。 */
+function isBlankFrame(canvas: HTMLCanvasElement): boolean {
+  try {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const step = Math.max(1, Math.floor(data.length / 4 / 4096));
+    let minL = 999;
+    let maxL = -1;
+    for (let i = 0; i < data.length; i += 4 * step) {
+      const l = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      if (l < minL) minL = l;
+      if (l > maxL) maxL = l;
+    }
+    return maxL - minL < 8 && (maxL < 10 || maxL > 246);
+  } catch {
+    return false;
+  }
+}
+
+/** 抽视频的一帧作封面，不超过 1280 像素。
+ * 手机上常见的坑：视频元素不在页面里浏览器就懒得解码、还没解出画面就截、开头是黑帧。
+ * 这里把视频挂进页面（不可见）、按多个时间点轮流试、截到空白帧就换下一个，
+ * 最后真不行就真播一下再截；全失败抛错（调用方会生成一张设计感封面兜底）。 */
 export async function grabPoster(file: Blob): Promise<ProcessedImage> {
   const url = URL.createObjectURL(file);
-  try {
-    const video = document.createElement("video");
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = "auto";
-    video.src = url;
-    await waitFor(video, "loadedmetadata");
-    // 有的视频开头是黑帧，尽量取 1 秒处；太短就取中间
-    const duration = Number.isFinite(video.duration) ? video.duration : 0;
-    video.currentTime = duration > 0 ? Math.min(1, duration / 2) : 0;
-    await waitFor(video, "seeked");
-    if (video.readyState < 2) await waitFor(video, "loadeddata");
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "auto";
+  video.src = url;
+  video.style.position = "fixed";
+  video.style.left = "-9999px";
+  video.style.top = "0";
+  video.style.width = "2px";
+  video.style.height = "2px";
+  video.style.opacity = "0";
+  document.body.appendChild(video);
+  const draw = async (): Promise<ProcessedImage | null> => {
     const canvas = fitCanvas(video, video.videoWidth || 1280, video.videoHeight || 720, POSTER_MAX);
+    if (isBlankFrame(canvas)) return null;
     const blob = await canvasToJpeg(canvas);
     return { blob, ext: ".jpg", width: canvas.width, height: canvas.height };
+  };
+  try {
+    await waitFor(video, "loadedmetadata");
+    const duration = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 0;
+    // 候选时间点：开头、1 秒、中间、1/4、3/4（黑帧常见于开头）
+    const raw = duration > 0 ? [0.1, Math.min(1, duration / 2), duration / 2, duration * 0.25, duration * 0.75] : [0];
+    const points = [...new Set(raw.map((t) => Number(Math.max(0, Math.min(t, duration > 0 ? duration - 0.05 : 0)).toFixed(2))))];
+    for (const t of points) {
+      try {
+        video.currentTime = t;
+        await waitFor(video, "seeked");
+        if (video.readyState < 2) await waitFor(video, "loadeddata");
+        const shot = await draw();
+        if (shot) return shot;
+      } catch {
+        // 这个时间点失败，换下一个
+      }
+    }
+    // 最后真播一下再截（个别手机必须播放起来才开始解码）
+    try {
+      await video.play();
+      await waitFor(video, "timeupdate");
+      video.pause();
+      const shot = await draw();
+      if (shot) return shot;
+    } catch {
+      // 播放也不行，放弃
+    }
+    throw new Error("抽不出可用的封面帧");
   } finally {
+    video.remove();
     URL.revokeObjectURL(url);
   }
+}
+
+/** 抽帧失败时的保底封面：现画一张设计感的插画（深色底 + 双色光斑 + 波点 + 播放按钮 + 手绘星星），
+ * 保证视频在列表里永远有体面的封面，而不是问号或文字占位。 */
+export async function makeVideoFallbackPoster(): Promise<ProcessedImage> {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1600;
+  canvas.height = 900;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("浏览器不支持画布");
+  // 深色底
+  ctx.fillStyle = "#1c1c22";
+  ctx.fillRect(0, 0, 1600, 900);
+  // 右上珊瑚色光斑、左下茶绿色光斑（呼应两种风格的主题色）
+  let glow = ctx.createRadialGradient(1240, 220, 60, 1240, 220, 720);
+  glow.addColorStop(0, "rgba(255, 99, 92, 0.5)");
+  glow.addColorStop(1, "rgba(255, 99, 92, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 1600, 900);
+  glow = ctx.createRadialGradient(280, 740, 40, 280, 740, 640);
+  glow.addColorStop(0, "rgba(47, 157, 99, 0.42)");
+  glow.addColorStop(1, "rgba(47, 157, 99, 0)");
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, 1600, 900);
+  // 稀疏波点
+  ctx.fillStyle = "rgba(255, 255, 255, 0.06)";
+  for (let y = 40; y < 900; y += 90) {
+    for (let x = 40 + ((y / 90) % 2) * 45; x < 1600; x += 90) {
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  // 手绘感的星星
+  const star = (cx: number, cy: number, r: number) => {
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const rad = (Math.PI / 4) * i;
+      const dist = i % 2 === 0 ? r : r * 0.42;
+      const x = cx + Math.cos(rad) * dist;
+      const y = cy + Math.sin(rad) * dist;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+  };
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+  ctx.lineWidth = 4;
+  ctx.lineJoin = "round";
+  star(330, 230, 34);
+  star(1290, 690, 26);
+  star(1420, 330, 18);
+  // 中央播放按钮
+  ctx.beginPath();
+  ctx.arc(800, 450, 130, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(255, 255, 255, 0.14)";
+  ctx.fill();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.65)";
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(758, 372);
+  ctx.lineTo(758, 528);
+  ctx.lineTo(892, 450);
+  ctx.closePath();
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  const blob = await canvasToJpeg(canvas);
+  return { blob, ext: ".jpg", width: canvas.width, height: canvas.height };
 }

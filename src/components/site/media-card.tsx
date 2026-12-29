@@ -32,7 +32,22 @@ export function MediaCard({ post, priority, sizes, altTilt }: { post: PostListIt
               className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
             />
           ) : (
-            <div className="flex h-full items-center justify-center font-serif text-4xl text-faint">{post.title.slice(0, 1)}</div>
+            post.videoCount > 0 ? (
+              // 无封面帧的视频：深色底 + 播放按钮 + 波点，比文字占位体面
+              <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden bg-gradient-to-br from-[#26262e] via-[#1c1c22] to-[#14141a]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 opacity-60"
+                  style={{ backgroundImage: "radial-gradient(circle at 78% 18%, rgba(255,99,92,0.35), transparent 55%), radial-gradient(circle at 15% 85%, rgba(47,157,99,0.3), transparent 55%)" }}
+                />
+                <span className="relative flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/50 bg-white/10 text-white">
+                  <span aria-hidden="true" className="ml-0.5 text-lg">▶</span>
+                </span>
+                <span className="relative text-xs font-medium text-white/70">视频</span>
+              </div>
+            ) : (
+              <div className="flex h-full items-center justify-center font-serif text-4xl text-faint">{post.title.slice(0, 1)}</div>
+            )
           )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-black/10 to-transparent" />
           {post.videoCount > 0 && (
@@ -67,7 +82,22 @@ export function MediaCard({ post, priority, sizes, altTilt }: { post: PostListIt
               className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
             />
           ) : (
-            <div className="flex h-full items-center justify-center font-serif text-4xl text-faint">{post.title.slice(0, 1)}</div>
+            post.videoCount > 0 ? (
+              // 无封面帧的视频：深色底 + 播放按钮 + 波点，比文字占位体面
+              <div className="relative flex h-full w-full flex-col items-center justify-center gap-3 overflow-hidden bg-gradient-to-br from-[#26262e] via-[#1c1c22] to-[#14141a]">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 opacity-60"
+                  style={{ backgroundImage: "radial-gradient(circle at 78% 18%, rgba(255,99,92,0.35), transparent 55%), radial-gradient(circle at 15% 85%, rgba(47,157,99,0.3), transparent 55%)" }}
+                />
+                <span className="relative flex h-12 w-12 items-center justify-center rounded-full border-2 border-white/50 bg-white/10 text-white">
+                  <span aria-hidden="true" className="ml-0.5 text-lg">▶</span>
+                </span>
+                <span className="relative text-xs font-medium text-white/70">视频</span>
+              </div>
+            ) : (
+              <div className="flex h-full items-center justify-center font-serif text-4xl text-faint">{post.title.slice(0, 1)}</div>
+            )
           )}
           {post.videoCount > 0 && (
             <span className="absolute left-2 top-2 inline-flex h-7 items-center gap-1 rounded-full bg-black/45 px-2.5 text-xs font-medium text-white backdrop-blur-sm">
