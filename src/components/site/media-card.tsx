@@ -81,19 +81,25 @@ export function MediaGrid({ posts, priorityCount = 0 }: { posts: PostListItem[];
   );
 }
 
-/** 首页用的横滑卡片列：手机上左右滑动看更多，原生滚动 + 吸附，不写任何 JS。 */
+/**
+ * 首页用的横滑卡片墙：两行一组，手机上左右滑动看更多，原生滚动 + 吸附，不写任何 JS。
+ * 内容按两两一列拆分，每列上下叠两张卡；落单的放最后一列。
+ */
 export function MediaStrip({ posts, priorityCount = 0 }: { posts: PostListItem[]; priorityCount?: number }) {
+  const columns: PostListItem[][] = [];
+  for (let i = 0; i < posts.length; i += 2) columns.push(posts.slice(i, i + 2));
+  let flat = 0;
   return (
     <div className="no-scrollbar -mx-5 snap-x snap-mandatory overflow-x-auto px-5 pb-1 sm:mx-0 sm:px-0">
       <div className="flex gap-4 sm:gap-5">
-        {posts.map((post, i) => (
-          <div key={post.slug} className="w-[68%] shrink-0 snap-center sm:w-[40%] lg:w-[30%]">
-            <MediaCard
-              post={post}
-              priority={i < priorityCount}
-              sizes="(min-width: 1024px) 30vw, (min-width: 640px) 40vw, 68vw"
-              altTilt={i % 2 === 1}
-            />
+        {columns.map((pair, ci) => (
+          <div key={ci} className="grid w-[72%] shrink-0 snap-center content-start gap-3 sm:w-[42%] sm:gap-5 lg:w-[32%]">
+            {pair.map((post) => {
+              const priority = flat < priorityCount;
+              const altTilt = flat % 2 === 1;
+              flat++;
+              return <MediaCard key={post.slug} post={post} priority={priority} sizes="(min-width: 1024px) 32vw, (min-width: 640px) 42vw, 72vw" altTilt={altTilt} />;
+            })}
           </div>
         ))}
       </div>
