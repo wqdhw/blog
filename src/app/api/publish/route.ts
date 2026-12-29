@@ -361,7 +361,10 @@ export async function POST(req: Request) {
     try {
       // 用列表定位实际存储路径（不同后端对非 ASCII 路径的编码处理不一致）
       const postEntry = await findPostEntry(slugFromBody);
-      if (!postEntry) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      if (!postEntry) {
+        const all = await storageList("posts/", 1000);
+        return json({ error: `没有找到这篇文章（存储里共 ${all.length} 个文件：${all.slice(0, 6).map((e) => decodedPath(e.pathname)).join("、")}）` }, 404);
+      }
       const media = await listMediaOf(slugFromBody);
       await storageDel([postEntry.pathname, ...media.map((b) => b.pathname)]);
       await bumpVersion();
