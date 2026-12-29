@@ -10,15 +10,36 @@
  */
 export const runtime = "edge";
 
+/** 合法来源：Vercel Blob 的地址，或者自家 NAS 的 WebDAV/公开地址。 */
+function allowedOrigin(target: string): boolean {
+  if (target.includes(".blob.vercel-storage.com/")) return true;
+  const nas = process.env.NAS_PUBLIC_URL ?? process.env.NAS_WEBDAV_URL;
+  if (nas) {
+    try {
+      const host = new URL(nas).host;
+      if (target.includes(host)) return true;
+    } catch {
+      // 配置不合法就只放行 blob
+    }
+  }
+  return false;
+}
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const target = searchParams.get("u");
-  if (!target || !target.startsWith("https://") || !target.includes(".blob.vercel-storage.com/") || target.includes("..")) {
+  if (!target || !target.startsWith("https://") || target.includes("..") || !allowedOrigin(target)) {
     return new Response("bad request", { status: 400 });
   }
 
   const range = request.headers.get("Range");
-  const originHeaders: Record<string, string> = { Authorization: `Bearer ${process.env.BLOB_READ_WRITE_TOKEN ?? ""}` };
+  const originHeaders: Record<string, string> = {};
+  // NAS 的 WebDAV 需要账号密码；Blob 的公开地址不需要
+  if (process.env.NAS_WEBDAV_USER) {
+    originHeaders.Authorization = `Basic ${btoa(`${process.env.NAS_WEBDAV_USER}:${process.env.NAS_WEBDAV_PASS ?? ""}`)}`;
+  } else {
+    originHeaders.Authorization = `Bearer ${process.env.BLOB_READ_WRITE_TOKEN ?? ""}`;
+  }
   if (range) originHeaders.Range = range;
 
   const res = await fetch(target, { headers: originHeaders });

@@ -22,7 +22,7 @@
  *
  * 整个流程不经过 GitHub。
  */
-import { del, list, put } from "@vercel/blob";
+import { storageDel, storageGet, storageGetJson, storageList, storagePut, storagePutText } from "@/lib/storage";
 import { revalidatePath } from "next/cache";
 import { fallbackSlug, slugify } from "@/lib/slug";
 import { citiesOf, PROVINCE_NAMES } from "@/lib/china-regions";
@@ -36,7 +36,7 @@ const json = (data: Record<string, unknown>, status: number) =>
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
 
-const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
+
 
 type IncomingFile = { name?: unknown; data?: unknown; chunks?: unknown };
 type IncomingMedia = { kind?: unknown; file?: unknown; url?: unknown; poster?: unknown; posterUrl?: unknown; caption?: unknown };
@@ -148,21 +148,20 @@ async function writeIncomingFiles(incomingFiles: IncomingFile[], slug: string, u
   for (const f of incomingFiles) {
     const name = f.name as string;
     let bytes: Uint8Array<ArrayBuffer>;
-    let chunkUrls: string[] = [];
+    let chunkPaths: string[] = [];
     if (typeof f.data === "string") {
       bytes = decodeBase64(f.data);
     } else {
-      // 从对象存储取回分块并拼装
+      // 取回分块并拼装
       const prefix = `chunks/${uploadId}/${name}.`;
-      const { blobs } = await list({ prefix, limit: 80, token: blobToken() });
-      const sorted = blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
+      const sorted = (await storageList(prefix, 80)).sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
       if (sorted.length < (f.chunks as number)) throw new Error(`分块不齐（${sorted.length}/${f.chunks}）`);
-      chunkUrls = sorted.map((b) => b.url);
+      chunkPaths = sorted.map((b) => b.pathname);
       const buffers: Uint8Array<ArrayBuffer>[] = [];
       for (const b of sorted) {
-        const res = await fetch(b.url);
-        if (!res.ok) throw new Error(`读取分块失败：HTTP ${res.status}`);
-        buffers.push(new Uint8Array(await res.arrayBuffer()));
+        const bytesPart = await storageGet(b.pathname);
+        if (!bytesPart) throw new Error(`读取分块失败：${b.pathname}`);
+        buffers.push(bytesPart);
       }
       const total = buffers.reduce((n, b) => n + b.length, 0);
       bytes = new Uint8Array(new ArrayBuffer(total));
@@ -172,10 +171,10 @@ async function writeIncomingFiles(incomingFiles: IncomingFile[], slug: string, u
         offset += b.length;
       }
     }
-    const blob = await put(`media/${slug}/${name}`, new Blob([bytes]), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true });
-    urls.set(name, blob.url);
+    const entry = await storagePut(`media/${slug}/${name}`, bytes);
+    urls.set(name, entry.url);
     // 清理已拼装的分块
-    if (chunkUrls.length > 0) await del(chunkUrls, { token: blobToken() }).catch(() => undefined);
+    if (chunkPaths.length > 0) await storageDel(chunkPaths);
   }
   return urls;
 }
@@ -265,14 +264,14 @@ function collectReferenced(value: unknown, into: Set<string> = new Set()): Set<s
 
 /** 编辑后清理 media/<slug>/ 下不再被引用的孤儿文件（删掉的照片/视频）。 */
 async function cleanupOrphans(slug: string, referenced: Set<string>): Promise<number> {
-  const { blobs } = await list({ prefix: `media/${slug}/`, limit: 1000, token: blobToken() });
-  const orphans = blobs.filter((b) => !referenced.has(b.pathname) && !referenced.has(b.url)).map((b) => b.pathname);
-  if (orphans.length > 0) await del(orphans, { token: blobToken() }).catch(() => undefined);
+  const entries = await storageList(`media/${slug}/`, 1000);
+  const orphans = entries.filter((b) => !referenced.has(b.pathname) && !referenced.has(b.url)).map((b) => b.pathname);
+  if (orphans.length > 0) await storageDel(orphans);
   return orphans.length;
 }
 
 async function bumpVersion() {
-  await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+  await storagePutText("posts/version", String(Date.now()), "text/plain");
 }
 
 export async function POST(req: Request) {
@@ -296,11 +295,8 @@ export async function POST(req: Request) {
   if (body.get === true) {
     if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const found = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
-      if (found.blobs.length === 0) return json({ error: "没有找到这篇文章" }, 404);
-      const res = await fetch(found.blobs[0].url, { cache: "no-store" });
-      const post = await res.json().catch(() => null);
-      if (!post) return json({ error: "文章数据不对" }, 400);
+      const post = await storageGetJson(`posts/${slugFromBody}.json`);
+      if (!post) return json({ error: "没有找到这篇文章" }, 404);
       return json({ post }, 200);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -311,14 +307,12 @@ export async function POST(req: Request) {
   // ---- 列表模式：返回对象存储里所有已发布文章的简要信息（管理界面用） ----
   if (body.list === true) {
     try {
-      const { blobs } = await list({ prefix: "posts/", limit: 1000, token: blobToken() });
+      const entries = await storageList("posts/", 1000);
       const posts = await Promise.all(
-        blobs
+        entries
           .filter((b) => b.pathname.endsWith(".json"))
           .map(async (b) => {
-            const res = await fetch(b.url, { cache: "no-store" });
-            if (!res.ok) return null;
-            const json = (await res.json().catch(() => null)) as { slug?: unknown; title?: unknown; date?: unknown; kind?: unknown; media?: unknown } | null;
+            const json = await storageGetJson<{ slug?: unknown; title?: unknown; date?: unknown; kind?: unknown; media?: unknown }>(b.pathname);
             if (!json || typeof json.slug !== "string") return null;
             return {
               slug: json.slug,
@@ -341,10 +335,10 @@ export async function POST(req: Request) {
   if (body.delete === true) {
     if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const post = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
-      if (post.blobs.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
-      const media = await list({ prefix: `media/${slugFromBody}/`, limit: 1000, token: blobToken() });
-      await del([`posts/${slugFromBody}.json`, ...media.blobs.map((b) => b.pathname)], { token: blobToken() });
+      const postEntry = await storageGetJson(`posts/${slugFromBody}.json`);
+      if (!postEntry) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      const media = await storageList(`media/${slugFromBody}/`, 1000);
+      await storageDel([`posts/${slugFromBody}.json`, ...media.map((b) => b.pathname)]);
       await bumpVersion();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -358,11 +352,8 @@ export async function POST(req: Request) {
   if (body.rebuild === true) {
     if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const found = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
-      if (found.blobs.length === 0) return json({ error: "没有找到这篇文章" }, 404);
-      const res = await fetch(found.blobs[0].url, { cache: "no-store" });
-      const post = (await res.json().catch(() => null)) as { media?: Record<string, unknown>[] } | null;
-      if (!post || !Array.isArray(post.media)) return json({ error: "文章数据不对" }, 400);
+      const post = await storageGetJson<{ media?: Record<string, unknown>[] } & Record<string, unknown>>(`posts/${slugFromBody}.json`);
+      if (!post || !Array.isArray(post.media)) return json({ error: "没有找到这篇文章" }, 404);
       let changed = 0;
       post.media = post.media.map((entry) => {
         const url = [entry.src, entry.original, entry.videoSrc].find((v) => typeof v === "string" && v) as string | undefined;
@@ -390,7 +381,7 @@ export async function POST(req: Request) {
         };
       });
       if (changed === 0) return json({ rebuilt: slugFromBody, changed: 0 }, 200);
-      await put(`posts/${slugFromBody}.json`, JSON.stringify({ ...post, slug: slugFromBody }), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+      await storagePutText(`posts/${slugFromBody}.json`, JSON.stringify({ ...post, slug: slugFromBody }));
       await bumpVersion();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -410,8 +401,8 @@ export async function POST(req: Request) {
       return json({ error: "uploadId 不对" }, 400);
     }
     try {
-      const found = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
-      if (found.blobs.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      const existing = await storageGetJson(`posts/${slugFromBody}.json`);
+      if (!existing) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return json({ error: `读取原文章失败：${message.slice(0, 160)}` }, 500);
@@ -435,7 +426,7 @@ export async function POST(req: Request) {
       steps: parsed.parsed.kind === "recipe" ? buildStepsJson(parsed.parsed.incomingSteps, urls) : [],
     };
     try {
-      await put(`posts/${slugFromBody}.json`, JSON.stringify(postJson), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+      await storagePutText(`posts/${slugFromBody}.json`, JSON.stringify(postJson));
       await bumpVersion();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -456,8 +447,8 @@ export async function POST(req: Request) {
   const base = slugify(parsed.parsed.title) || fallbackSlug();
   let slug = base;
   try {
-    const { blobs } = await list({ prefix: "posts/", limit: 1000, token: blobToken() });
-    const taken = new Set(blobs.map((b) => b.pathname.replace(/^posts\//, "").replace(/\.json$/, "")));
+    const entries = await storageList("posts/", 1000);
+    const taken = new Set(entries.map((b) => b.pathname.replace(/^posts\//, "").replace(/\.json$/, "")));
     for (let n = 2; taken.has(slug); n++) slug = `${base}-${n}`;
   } catch {
     // 列不出来就用原标题 slug（重名会被覆盖，个人博客可接受）
@@ -485,7 +476,7 @@ export async function POST(req: Request) {
     steps: parsed.parsed.kind === "recipe" ? buildStepsJson(parsed.parsed.incomingSteps, urls) : [],
   };
   try {
-    await put(`posts/${slug}.json`, JSON.stringify(postJson), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+    await storagePutText(`posts/${slug}.json`, JSON.stringify(postJson));
     await bumpVersion();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

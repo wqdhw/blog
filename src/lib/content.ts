@@ -6,7 +6,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { cache } from "react";
-import { list } from "@vercel/blob";
+import { storageGetText, storageGetJson, storageList } from "@/lib/storage";
 import YAML from "yaml";
 import { siteConfig } from "@/site.config";
 import {
@@ -643,37 +643,21 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
 /** 读取对象存储里的版本戳；读不到就返回 null（当作没有远程内容）。 */
 async function getRemoteContentVersion(): Promise<string | null> {
   try {
-    const { blobs } = await list({ prefix: "posts/version", limit: 1 });
-    if (blobs.length === 0) return null;
-    // 加时间戳穿透对象存储 CDN：版本戳必须拿到最新值，旧值会让整站内容缓存不刷新
-    const bust = blobs[0].url.includes("?") ? "&" : "?";
-    const res = await fetch(`${blobs[0].url}${bust}t=${Date.now()}`, { cache: "no-store" });
-    if (!res.ok) return null;
-    return (await res.text()).trim();
+    const text = await storageGetText("posts/version");
+    return text?.trim() || null;
   } catch {
     return null;
   }
 }
 
-/** 取一篇对象存储的文章 JSON：对象存储 CDN 有短暂旧缓存，失败重试一次（穿透参数）。 */
-async function fetchPostJson(url: string): Promise<RemotePostJson> {
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const bust = attempt === 0 ? "" : `${url.includes("?") ? "&" : "?"}t=${Date.now()}`;
-    const res = await fetch(`${url}${bust}`, { cache: "no-store" });
-    if (res.ok) return (await res.json()) as RemotePostJson;
-    if (res.status === 404) break;
-  }
-  throw new Error(`读取失败：${url}`);
-}
-
 async function getRemotePosts(): Promise<Post[]> {
-  const token = process.env.BLOB_READ_WRITE_TOKEN || undefined;
-  const { blobs } = await list({ prefix: "posts/", limit: 1000, token });
+  const entries = await storageList("posts/", 1000);
   const posts: Post[] = [];
-  for (const b of blobs) {
-    if (!b.pathname.endsWith(".json")) continue;
+  for (const entry of entries) {
+    if (!entry.pathname.endsWith(".json") || entry.pathname === "posts/version") continue;
     try {
-      const json = await fetchPostJson(b.url);
+      const json = await storageGetJson<RemotePostJson>(entry.pathname);
+      if (!json) continue;
       const post = remotePostFromJson(json);
       if (post && !post.draft) posts.push(post);
     } catch {

@@ -15,8 +15,8 @@
  *   - 限速用两层：浏览器 Cookie（同浏览器 60 秒一条）+ 访客 IP 哈希（防直连脚本）
  *   - 最多保留 300 条，超出丢最旧的
  */
-import { del, list, put } from "@vercel/blob";
 import { maskProfanity } from "@/lib/profanity";
+import { storageDel, storageGetJson, storageList, storagePutText } from "@/lib/storage";
 
 export const runtime = "edge";
 
@@ -42,21 +42,12 @@ const json = (data: Record<string, unknown>, status = 200, headers?: HeadersInit
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...(headers ?? {}) },
   });
 
-const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
-
 /** 读最新一份留言（按上传时间取新路径的文件；URL 从未被缓存过，读到的一定是最新的）。 */
 async function readMessages(): Promise<{ messages: Message[]; pathname: string }> {
-  const { blobs } = await list({ prefix: PREFIX, limit: 5, token: blobToken() });
-  const sorted = blobs.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
-  for (const b of sorted.slice(0, 2)) {
-    try {
-      const res = await fetch(b.url, { cache: "no-store" });
-      if (!res.ok) continue;
-      const data = JSON.parse(await res.text()) as Message[];
-      if (Array.isArray(data)) return { messages: data, pathname: b.pathname };
-    } catch {
-      // 这个文件读不出来就试下一个
-    }
+  const entries = await storageList(PREFIX, 5);
+  for (const entry of entries.slice(0, 2)) {
+    const data = await storageGetJson<Message[]>(entry.pathname);
+    if (Array.isArray(data)) return { messages: data, pathname: entry.pathname };
   }
   return { messages: [], pathname: "" };
 }
@@ -64,16 +55,10 @@ async function readMessages(): Promise<{ messages: Message[]; pathname: string }
 /** 写一份新留言文件，并清掉之前的版本。 */
 async function writeMessages(messages: Message[]): Promise<void> {
   const pathname = `${PREFIX}${Date.now()}.json`;
-  await put(pathname, JSON.stringify(messages), {
-    access: "public",
-    token: blobToken(),
-    addRandomSuffix: false,
-    allowOverwrite: true,
-    contentType: "application/json",
-  });
-  const { blobs } = await list({ prefix: "guestbook/messages", limit: 10, token: blobToken() });
-  const old = blobs.filter((b) => b.pathname !== pathname);
-  if (old.length > 0) await del(old.map((b) => b.pathname), { token: blobToken() }).catch(() => undefined);
+  await storagePutText(pathname, JSON.stringify(messages));
+  const entries = await storageList(PREFIX, 10);
+  const old = entries.filter((b) => b.pathname !== pathname);
+  if (old.length > 0) await storageDel(old.map((b) => b.pathname));
 }
 
 async function ipHashOf(request: Request): Promise<string> {
@@ -128,11 +113,9 @@ export async function POST(request: Request) {
     if (refSlug.includes("/") || refSlug.includes("..") || refSlug.length > 200) {
       return json({ error: "引用地址不对" }, 400);
     }
-    const found = await list({ prefix: `posts/${refSlug}.json`, limit: 1, token: blobToken() });
-    if (found.blobs.length === 0) return json({ error: "引用的文章不存在" }, 400);
-    const postRes = await fetch(found.blobs[0].url, { cache: "no-store" });
-    const post = (await postRes.json().catch(() => null)) as { title?: unknown } | null;
-    ref = { slug: refSlug, title: post && typeof post.title === "string" ? post.title : refSlug };
+    const post = await storageGetJson<{ title?: unknown }>(`posts/${refSlug}.json`);
+    if (!post) return json({ error: "引用的文章不存在" }, 400);
+    ref = { slug: refSlug, title: typeof post.title === "string" ? post.title : refSlug };
   }
 
   // 限速第一层：同浏览器 Cookie（IP 会轮换的网络里也能拦住连续点击）

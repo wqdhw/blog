@@ -1,9 +1,9 @@
 /**
  * 大文件的分块中转：原图大于单请求上限（约 4.5 MB）时，发布页把文件切成小块，
- * 逐块 POST 到这里，由服务器写进 Vercel 的对象存储（blob.put 没有最小分片限制），
+ * 逐块 POST 到这里，由服务器写进存储层（Blob 或家里的 NAS WebDAV），
  * 最后 /api/publish 把各块拼装成完整文件提交到 GitHub 并清理这些临时块。
  */
-import { put } from "@vercel/blob";
+import { storagePut } from "@/lib/storage";
 
 export const runtime = "edge";
 
@@ -52,12 +52,8 @@ export async function POST(req: Request) {
   if (bytes > 4 * 1024 * 1024) return json({ error: "分块太大" }, 400);
 
   try {
-    const blob = await put(
-      `chunks/${uploadId}/${name}.${String(index).padStart(4, "0")}.part`,
-      new Blob([decodeBase64(data)]),
-      { access: "public", token: process.env.BLOB_READ_WRITE_TOKEN || undefined, addRandomSuffix: false },
-    );
-    return json({ url: blob.url, pathname: blob.pathname }, 200);
+    const entry = await storagePut(`chunks/${uploadId}/${name}.${String(index).padStart(4, "0")}.part`, decodeBase64(data));
+    return json({ url: entry.url, pathname: entry.pathname }, 200);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `对象存储写入失败：${message.slice(0, 160)}` }, 500);
