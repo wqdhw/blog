@@ -1,139 +1,153 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useMemo, useState } from "react";
 import { CHINA_PROVINCES, CHINA_VIEWBOX } from "@/lib/china-map-data";
-import { getServerSettings, getSettings, subscribe } from "@/lib/publish-settings";
 import { cn } from "@/lib/cn";
+import { MediaGrid } from "./media-card";
+import type { PostListItem } from "@/lib/content-types";
 
 const SOUTH_SEA = "南海诸岛";
 const TOTAL = CHINA_PROVINCES.filter((p) => p.name !== SOUTH_SEA).length;
 
 /**
- * 足迹地图：点亮两个人一起去过的省份。
- * 站长设备（存过发布密码）点省份即可点亮/熄灭；访客只读。
+ * 足迹地图：点亮状态由发布内容的省市地址自动算出，不需要手动编辑。
+ * 点省份下钻：看这个省里点亮到哪些市、有哪些照片和视频；再点市可以继续过滤。
  */
-export function FootprintsApp() {
-  const [visited, setVisited] = useState<string[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const settings = useSyncExternalStore(subscribe, getSettings, getServerSettings);
-  const admin = !!settings.password;
+export function FootprintsApp({ items }: { items: PostListItem[] }) {
+  const [province, setProvince] = useState<string | null>(null);
+  const [city, setCity] = useState<string | null>(null);
 
-  useEffect(() => {
-    let alive = true;
-    fetch("/api/footprints", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: { places?: string[] }) => {
-        if (alive && Array.isArray(d.places)) setVisited(d.places);
-        else if (alive) setVisited([]);
-      })
-      .catch(() => alive && setVisited([]));
-    return () => {
-      alive = false;
-    };
-  }, []);
+  const litProvinces = useMemo(
+    () => [...new Set(items.map((p) => p.locationProvince).filter((p): p is string => !!p))],
+    [items],
+  );
+  const citiesInProvince = useMemo(
+    () =>
+      province
+        ? [...new Set(items.filter((p) => p.locationProvince === province && p.locationCity).map((p) => p.locationCity as string))]
+        : [],
+    [items, province],
+  );
 
-  async function toggle(place: string) {
-    if (!admin || busy || visited === null) return;
-    const isOn = visited.includes(place);
-    setBusy(place);
-    setError(null);
-    try {
-      const res = await fetch("/api/footprints", {
-        method: isOn ? "DELETE" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password: settings.password, place }),
-      });
-      const data = (await res.json().catch(() => null)) as { error?: string; places?: string[] } | null;
-      if (!res.ok || !Array.isArray(data?.places)) throw new Error(data?.error ?? `接口返回 ${res.status}`);
-      setVisited(data.places);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  const count = visited?.length ?? 0;
+  const filtered = useMemo(
+    () => (province ? items.filter((p) => p.locationProvince === province && (!city || p.locationCity === city)) : []),
+    [items, province, city],
+  );
 
   return (
-    <div className="mx-auto w-full max-w-4xl">
+    <div>
       {/* 统计 */}
-      <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-center">
+      <div className="text-center">
         <p className="text-sm text-muted">
-          已点亮 <span className="font-serif text-2xl font-bold text-accent">{count}</span>
+          已点亮 <span className="font-serif text-2xl font-bold text-accent">{litProvinces.length}</span>
           <span className="text-faint"> / {TOTAL} 个省级行政区</span>
         </p>
-        {admin ? (
-          <p className="rounded-full bg-accent-soft px-3 py-1 text-xs text-accent">编辑模式：点地图上的省份点亮或熄灭</p>
-        ) : (
-          <p className="text-xs text-faint">在我们的设备上点亮，大家的足迹会出现在这张地图上</p>
-        )}
+        <p className="mt-2 text-xs text-faint">足迹由发布照片和视频时选的地点自动点亮 · 点省份看这个省去过哪些市</p>
       </div>
-      {error && (
-        <p role="alert" className="mt-3 text-center text-sm text-accent">
-          {error}
-        </p>
-      )}
 
       {/* 地图 */}
       <div className="mt-8 rounded-3xl border border-border bg-card p-3 sm:p-6">
-        <svg
-          viewBox={CHINA_VIEWBOX}
-          role="group"
-          aria-label="中国地图：点亮去过的省份"
-          className="mx-auto block h-auto w-full max-w-xl"
-        >
+        <svg viewBox={CHINA_VIEWBOX} role="group" aria-label="中国地图：亮色的省份是去过的地方，点省份下钻" className="mx-auto block h-auto w-full max-w-xl">
           {CHINA_PROVINCES.map((p) => {
             const isSea = p.name === SOUTH_SEA;
-            const isOn = visited?.includes(p.name) ?? false;
-            const isBusy = busy === p.name;
+            const isLit = litProvinces.includes(p.name);
+            const isSelected = province === p.name;
             return (
               <path
                 key={p.adcode}
                 d={p.path}
-                fill={isOn ? "var(--accent)" : isSea ? "none" : "var(--accent-soft)"}
+                fill={isLit ? "var(--accent)" : isSea ? "none" : "var(--accent-soft)"}
+                fillOpacity={isLit ? 0.85 : 0.9}
                 fillRule="evenodd"
-                fillOpacity={isOn ? 0.85 : 0.9}
-                stroke={isOn ? "var(--accent)" : isSea ? "var(--faint)" : "var(--border)"}
-                strokeWidth={isSea ? 4 : 0.6}
+                stroke={isSelected ? "var(--accent)" : isLit ? "var(--accent)" : isSea ? "var(--faint)" : "var(--border)"}
+                strokeWidth={isSelected ? 2.2 : isSea ? 4 : 0.6}
                 strokeDasharray={isSea ? "18 12" : undefined}
                 strokeLinejoin="round"
-                className={cn(
-                  "transition-[fill,opacity] duration-300",
-                  !isSea && admin && "cursor-pointer hover:opacity-80",
-                  isBusy && "opacity-50",
-                )}
-                onClick={!isSea && admin ? () => void toggle(p.name) : undefined}
+                className={cn("transition-[fill,opacity] duration-300", !isSea && isLit && "cursor-pointer hover:opacity-80")}
+                onClick={!isSea && isLit ? () => { setProvince(p.name); setCity(null); } : undefined}
               >
-                {!isSea && <title>{p.name + (isOn ? " · 已点亮" : "")}</title>}
+                {!isSea && isLit && <title>{p.name} · 点开看去过的地方</title>}
               </path>
             );
           })}
         </svg>
       </div>
 
-      {/* 点亮的省份列表 */}
-      {visited === null ? (
-        <p className="mt-8 text-center text-sm text-faint">读取足迹中…</p>
-      ) : count > 0 ? (
-        <div className="mt-8">
-          <div className="flex flex-wrap justify-center gap-2">
-            {visited.map((name) => (
-              <span
-                key={name}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-sm text-accent"
-              >
-                <span aria-hidden="true" className="text-xs">●</span>
-                {name}
-              </span>
-            ))}
+      {/* 下钻面板 */}
+      {province && (
+        <section aria-label={`${province}的足迹`} className="mt-10">
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+            <button type="button" onClick={() => { setProvince(null); setCity(null); }} className="text-sm text-muted transition hover:text-accent">
+              ‹ 返回全国
+            </button>
+            <h2 className="font-serif text-2xl font-bold tracking-tight">{province}</h2>
           </div>
+
+          {citiesInProvince.length > 0 && (
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCity(null)}
+                aria-pressed={city === null}
+                className={cn(
+                  "min-h-9 rounded-full border px-4 text-sm transition",
+                  city === null ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
+                )}
+              >
+                全部
+              </button>
+              {citiesInProvince.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setCity(city === name ? null : name)}
+                  aria-pressed={city === name}
+                  className={cn(
+                    "min-h-9 rounded-full border px-4 text-sm transition",
+                    city === name ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
+                  )}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="mt-8">
+            {filtered.length > 0 ? (
+              <MediaGrid posts={filtered} />
+            ) : (
+              <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted">
+                {city ? `${city}还没有照片或视频` : `${province}还没有照片或视频`}
+              </p>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 全国视角：点亮的省份列表 */}
+      {!province && (
+        <div className="mt-8">
+          {litProvinces.length > 0 ? (
+            <div className="flex flex-wrap justify-center gap-2">
+              {litProvinces.map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setProvince(name)}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-sm text-accent transition hover:opacity-80"
+                >
+                  <span aria-hidden="true" className="text-xs">●</span>
+                  {name}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm leading-relaxed text-muted">
+              地图还是暗的——发布照片或视频时选了地点就会自动点亮。
+            </p>
+          )}
         </div>
-      ) : (
-        <p className="mt-8 rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm leading-relaxed text-muted">
-          地图还是暗的，去过的地方一个都没点亮。
-        </p>
       )}
     </div>
   );

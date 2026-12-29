@@ -7,6 +7,7 @@ import { cn } from "@/lib/cn";
 import { bytesToBase64, deletePublishedPost, fetchPublishedPost, INLINE_BUDGET, INLINE_MAX, listPublishedPosts, publishViaRelay, uploadChunksToRelay, verifyPassword, type PublishedPostInfo, type RelayUploadedFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
 import { extOf, grabPoster, keepOriginal, localDate, makeVideoFallbackPoster, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, readVideoGeo, readVideoTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
+import { matchRegionFromText, citiesOf, PROVINCE_NAMES } from "@/lib/china-regions";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
 type Item = {
@@ -140,8 +141,10 @@ export function PublishApp() {
   const [tagsDraft, setTagsDraft] = useState<string | null>(null);
   const tags = tagsDraft ?? settings.tags;
   const [summary, setSummary] = useState("");
-  /** 拍摄地点：发布时从照片的 EXIF 位置解析出来，也可以手动填 */
-  const [location, setLocation] = useState("");
+  /** 拍摄地点：省/市从级联选择器选（EXIF 解析后自动选中），具体位置可手动补充 */
+  const [locProvince, setLocProvince] = useState("");
+  const [locCity, setLocCity] = useState("");
+  const [locSpecific, setLocSpecific] = useState("");
   const [locDetail, setLocDetail] = useState(true);
   const [locOverview, setLocOverview] = useState(true);
   const [geoNote, setGeoNote] = useState<string | null>(null);
@@ -216,17 +219,18 @@ export function PublishApp() {
       if (taken && (!earliest || taken < earliest)) earliest = taken;
     }
 
-    // 地点
+    // 地点：解析出省市后自动选中级联选择器
     if (geo) {
-      const name = await reverseGeocode(geo);
-      if (name) {
-        setLocation(name);
-        setGeoNote(`已从「${geoFile}」解析出拍摄地点，可以修改`);
+      const place = await reverseGeocode(geo);
+      if (place) {
+        setLocProvince(place.province);
+        setLocCity(place.city ?? "");
+        setGeoNote(`已从「${geoFile}」解析出 ${place.text}，可以修改`);
       } else {
-        setGeoNote("读到了拍摄坐标，但转成地名失败了，可以手动填写");
+        setGeoNote("读到了拍摄坐标，但没解析出省市，手动选一下");
       }
     } else {
-      setGeoNote("照片里没有位置信息，地点可以手动填写");
+      setGeoNote("照片里没有位置信息，选一下拍摄地点");
     }
 
     // 日期：取最早的一张拍摄时间（手动改过日期就不覆盖）
@@ -303,7 +307,9 @@ export function PublishApp() {
     setTitle("");
     setTagsDraft(null);
     setSummary("");
-    setLocation("");
+    setLocProvince("");
+    setLocCity("");
+    setLocSpecific("");
     setLocDetail(true);
     setLocOverview(true);
     setGeoNote(null);
@@ -372,10 +378,22 @@ export function PublishApp() {
       dateTouched.current = true;
       if (full.kind === "album") {
         setMode("album");
-        setLocation(full.location?.text ?? "");
-        setLocDetail(full.location ? full.location.detail !== false : true);
-        setLocOverview(full.location ? full.location.overview === true : true);
-        setGeoNote(full.location?.text ? "编辑模式：地点沿用原文，可修改" : null);
+        const rawLoc = (
+          full as { location?: { province?: string; city?: string; specific?: string; text?: string; detail?: boolean; overview?: boolean } }
+        ).location;
+        if (rawLoc?.province) {
+          setLocProvince(rawLoc.province);
+          setLocCity(rawLoc.city ?? "");
+          setLocSpecific(rawLoc.specific ?? "");
+        } else {
+          const matched = rawLoc?.text ? matchRegionFromText(rawLoc.text) : null;
+          setLocProvince(matched?.province ?? "");
+          setLocCity(matched?.city ?? "");
+          setLocSpecific("");
+        }
+        setLocDetail(rawLoc ? rawLoc.detail !== false : true);
+        setLocOverview(rawLoc ? rawLoc.overview === true : true);
+        setGeoNote(rawLoc?.province || rawLoc?.text ? "编辑模式：地点沿用原文，可修改" : null);
         setItems(
           full.media.map((m) => ({
             id: uid(),
@@ -390,7 +408,9 @@ export function PublishApp() {
         setSteps([]);
       } else {
         setMode("recipe");
-        setLocation("");
+        setLocProvince("");
+        setLocCity("");
+        setLocSpecific("");
         setLocDetail(true);
         setLocOverview(true);
         setGeoNote(null);
@@ -507,7 +527,7 @@ export function PublishApp() {
           tags: parseTags(tags),
           summary: summary.trim(),
           media,
-          location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
+          location: locProvince ? { province: locProvince, city: locCity || null, specific: locSpecific.trim() || null, detail: locDetail, overview: locOverview } : null,
         });
         const result = await publishViaRelay(
           {
@@ -518,7 +538,7 @@ export function PublishApp() {
             tags: parseTags(tags),
             summary: summary.trim(),
             kind: "album",
-            location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
+            location: locProvince ? { province: locProvince, city: locCity || null, specific: locSpecific.trim() || null, detail: locDetail, overview: locOverview } : null,
             // 视频要标明类型并带上封面帧，否则服务器会把视频文件当成图片；
             // 编辑模式里已有的媒体带 url 引用（不重传）
             media: media.map((m) => ({
@@ -744,22 +764,55 @@ export function PublishApp() {
         {mode === "album" && (
         <div className={cn("rounded-2xl border border-border p-4", running && "opacity-60")}>
           <Field
-            label="地点（可不填）"
-            hint={geoNote ?? "从照片的拍摄位置自动解析；照片没带位置信息时可以手动填"}
+            label="拍摄地点"
+            hint={geoNote ?? "选省和市，足迹会自动点亮；具体位置可手动补充"}
           >
-            {(id, hintId) => (
-              <input
-                id={id}
-                aria-describedby={hintId}
-                className={INPUT}
-                value={location}
-                onChange={(e) => setLocation(e.target.value)}
-                placeholder="拍摄地点，例如「杭州 · 西湖」"
-                maxLength={60}
-                disabled={running}
-              />
+            {(id) => (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <select
+                  id={id}
+                  aria-label="省份"
+                  value={locProvince}
+                  onChange={(e) => {
+                    setLocProvince(e.target.value);
+                    // 直辖市没有下辖市：市直接跟省一致
+                    setLocCity(citiesOf(e.target.value).length === 0 ? e.target.value : "");
+                  }}
+                  disabled={running}
+                  className={INPUT}
+                >
+                  <option value="">选省份</option>
+                  {PROVINCE_NAMES.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="城市"
+                  value={locCity}
+                  onChange={(e) => setLocCity(e.target.value)}
+                  disabled={running || !locProvince || citiesOf(locProvince).length === 0}
+                  className={INPUT}
+                >
+                  <option value="">{citiesOf(locProvince).length === 0 ? "（直辖市不细分）" : "选城市（可不选）"}</option>
+                  {citiesOf(locProvince).map((city) => (
+                    <option key={city} value={city}>
+                      {city}
+                    </option>
+                  ))}
+                </select>
+              </div>
             )}
           </Field>
+          <input
+            value={locSpecific}
+            onChange={(e) => setLocSpecific(e.target.value)}
+            placeholder="具体位置（可不填），例如「莫愁湖公园」"
+            maxLength={60}
+            disabled={running}
+            className={cn(INPUT, "mt-3")}
+          />
           <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted">
             <label className="inline-flex items-center gap-2">
               <input type="checkbox" checked={locDetail} onChange={(e) => setLocDetail(e.target.checked)} disabled={running} className="h-4 w-4 accent-accent" />

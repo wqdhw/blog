@@ -49,7 +49,7 @@ export async function publishViaRelay(
     tags: string[];
     summary: string;
     kind: "album" | "recipe";
-    location?: { text: string; detail: boolean; overview: boolean } | null;
+    location?: { province?: string; city?: string | null; specific?: string | null; detail?: boolean; overview?: boolean } | null;
     media?: {
       kind: "image" | "video";
       file?: string;

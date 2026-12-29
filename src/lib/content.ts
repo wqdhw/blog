@@ -16,6 +16,7 @@ import {
   mediaKindOf,
   type ProcessedImage,
 } from "./content-images";
+import { citiesOf, matchRegionFromText, PROVINCE_NAMES } from "@/lib/china-regions";
 import type {
   BlogContent,
   MediaItem,
@@ -483,6 +484,9 @@ async function loadPost(post: PostSource, ctx: LoadContext): Promise<Post | null
     featured: asBool(raw.featured) ?? false,
     draft: asBool(raw.draft) ?? false,
     location,
+    locationProvince: (location && matchRegionFromText(location)?.province) ?? null,
+    locationCity: (location && matchRegionFromText(location)?.city) ?? null,
+    locationSpecific: null,
     locationDetail: asBool(raw.locationDetail) ?? true,
     locationOverview: asBool(raw.locationOverview) ?? false,
     steps,
@@ -516,7 +520,7 @@ type RemotePostJson = {
   tags?: string[];
   summary?: string | null;
   kind?: string;
-  location?: { text?: string; detail?: boolean; overview?: boolean } | null;
+  location?: { text?: string; province?: string; city?: string; specific?: string; detail?: boolean; overview?: boolean } | null;
   media?: RemoteMediaJson[];
   steps?: { text?: string; photo?: { src?: string; thumb?: string; small?: string; blur?: string | null; width?: number | null; height?: number | null } | null }[];
 };
@@ -524,6 +528,41 @@ type RemotePostJson = {
 /** 站点域名的媒体代理地址：访客加载图片走自己的域名（国内稳），边缘缓存。 */
 function mediaProxyUrl(blobUrl: string): string {
   return `/api/media?u=${encodeURIComponent(blobUrl)}`;
+}
+
+/**
+ * 把发布 JSON 里的 location 归一成结构化地点。
+ * 新格式直接带省/市；旧格式只有一段文字（「江苏省 · 南京市」「浙江温州」），
+ * 从省市数据集里解析出省和市——历史内容也能点亮足迹。
+ */
+function resolveLocation(raw: RemotePostJson["location"]): {
+  text: string;
+  province: string | null;
+  city: string | null;
+  specific: string | null;
+  detail: boolean;
+  overview: boolean;
+} | null {
+  if (!raw || typeof raw !== "object") return null;
+  const detail = raw.detail !== false;
+  const overview = raw.overview === true;
+  const specific = typeof raw.specific === "string" && raw.specific.trim() ? raw.specific.trim() : null;
+
+  // 新格式：省/市已是结构化的
+  if (typeof raw.province === "string" && raw.province && PROVINCE_NAMES.includes(raw.province)) {
+    const province = raw.province;
+    const cityRaw = typeof raw.city === "string" ? raw.city.trim() : "";
+    const cities = citiesOf(province);
+    const city = cityRaw && (cities.includes(cityRaw) || cityRaw === province) ? cityRaw : cities.length === 0 ? province : null;
+    const parts = [province, city, specific].filter((v): v is string => !!v);
+    return { text: parts.join(" · "), province, city: city ?? null, specific, detail, overview };
+  }
+
+  // 旧格式：从一段文字里解析
+  const text = typeof raw.text === "string" ? raw.text.trim() : "";
+  if (!text) return null;
+  const matched = matchRegionFromText(text);
+  return { text, province: matched?.province ?? null, city: matched?.city ?? null, specific, detail, overview };
 }
 
 function remoteMediaItem(json: RemoteMediaJson, alt: string): MediaItem {
@@ -575,10 +614,7 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     text: typeof s.text === "string" ? s.text : `第 ${i + 1} 步`,
     photo: s.photo ? remoteMediaItem({ kind: "image", ...s.photo }, `第 ${i + 1} 步`) : null,
   }));
-  const location =
-    json.location && typeof json.location.text === "string"
-      ? { text: json.location.text, detail: json.location.detail !== false, overview: json.location.overview === true }
-      : null;
+  const location = resolveLocation(json.location ?? null);
   return {
     slug,
     title,
@@ -590,6 +626,9 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     featured: false,
     draft: false,
     location: location?.text ?? null,
+    locationProvince: location?.province ?? null,
+    locationCity: location?.city ?? null,
+    locationSpecific: location?.specific ?? null,
     locationDetail: location?.detail ?? false,
     locationOverview: location?.overview ?? false,
     steps,
@@ -744,8 +783,8 @@ export const postHref = (slug: string) => `/posts/${encodeURIComponent(slug)}`;
 export const tagHref = (slug: string) => `/tags/${encodeURIComponent(slug)}`;
 
 function toListItem(post: Post): PostListItem {
-  const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationOverview } = post;
-  return { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationOverview };
+  const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationProvince, locationCity, locationOverview } = post;
+  return { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationProvince, locationCity, locationOverview };
 }
 
 export async function listPosts(

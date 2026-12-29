@@ -5,6 +5,7 @@
  * - 顺便读出照片的拍摄坐标（EXIF GPS），再由逆地理服务转成地名
  */
 import exifr from "exifr";
+import { matchRegionFromText } from "@/lib/china-regions";
 
 /** GitHub 对单个文件 50 MB 以上会警告、100 MB 以上直接拒绝 */
 export const MAX_BYTES = 50 * 1024 * 1024;
@@ -162,29 +163,38 @@ export async function readVideoGeo(file: Blob): Promise<PhotoGeo | null> {
   return null;
 }
 
-/** 坐标 → 地名。多个服务依次尝试，全都失败返回 null（调用方让用户手动填）。 */
-export async function reverseGeocode(geo: PhotoGeo): Promise<string | null> {
+export type ReverseGeo = { province: string; city: string | null; text: string };
+
+/** 坐标 → 省市结构（供发布页的省市级联选择器自动选中）。
+ * 多个逆地理解析服务依次尝试；解析出的名字会和省市数据集对齐成规范名。 */
+export async function reverseGeocode(geo: PhotoGeo): Promise<ReverseGeo | null> {
   const { latitude, longitude } = geo;
   const attempts = [
-    async () => {
+    async (): Promise<[string, string | null] | null> => {
       const res = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=zh`);
       if (!res.ok) return null;
       const d = (await res.json()) as { principalSubdivision?: string; city?: string; locality?: string };
-      const parts = [d.principalSubdivision, d.city || d.locality].filter((s): s is string => Boolean(s));
-      return [...new Set(parts)].join(" · ") || null;
+      const province = d.principalSubdivision;
+      if (!province) return null;
+      return [province, d.city || d.locality || null];
     },
-    async () => {
+    async (): Promise<[string, string | null] | null> => {
       const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${latitude}&lon=${longitude}&format=json&zoom=12&accept-language=zh`);
       if (!res.ok) return null;
       const d = (await res.json()) as { address?: Record<string, string> };
-      const a = d.address ?? {};
-      return [a.state, a.city || a.county].filter(Boolean).join(" · ") || null;
+      const province = d.address?.state;
+      if (!province) return null;
+      return [province, d.address?.city || d.address?.county || null];
     },
   ];
   for (const attempt of attempts) {
     try {
-      const name = await attempt();
-      if (name) return name;
+      const pair = await attempt();
+      if (!pair) continue;
+      const matched = matchRegionFromText(`${pair[0]} ${pair[1] ?? ""}`);
+      if (!matched) continue;
+      const text = [matched.province, matched.city].filter(Boolean).join(" · ");
+      return { province: matched.province, city: matched.city, text };
     } catch {
       // 换下一个服务
     }

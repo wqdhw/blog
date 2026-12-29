@@ -25,6 +25,7 @@
 import { del, list, put } from "@vercel/blob";
 import { revalidatePath } from "next/cache";
 import { fallbackSlug, slugify } from "@/lib/slug";
+import { citiesOf, PROVINCE_NAMES } from "@/lib/china-regions";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -88,7 +89,7 @@ type ParsedContent = {
   tags: string[];
   summary: string | null;
   kind: "album" | "recipe";
-  location: { text?: unknown; detail?: unknown; overview?: unknown } | null;
+  location: { province?: unknown; city?: unknown; specific?: unknown; detail?: unknown; overview?: unknown } | null;
   incomingFiles: IncomingFile[];
   incomingMedia: IncomingMedia[];
   incomingSteps: IncomingStep[];
@@ -107,7 +108,7 @@ function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok
   const kind = body.kind === "recipe" ? "recipe" : "album";
   const location =
     body.location != null && typeof body.location === "object"
-      ? (body.location as { text?: unknown; detail?: unknown; overview?: unknown })
+      ? (body.location as { province?: unknown; city?: unknown; specific?: unknown; detail?: unknown; overview?: unknown })
       : null;
 
   const incomingFiles = Array.isArray(body.files) ? (body.files as IncomingFile[]) : [];
@@ -231,13 +232,18 @@ function buildStepsJson(incomingSteps: IncomingStep[], urls: Map<string, string>
 }
 
 function buildLocationJson(location: ParsedContent["location"]) {
-  return location && asString(location.text)
-    ? {
-        text: asString(location.text),
-        detail: location.detail !== false,
-        overview: location.overview === true,
-      }
-    : null;
+  const province = asString(location?.province);
+  if (!province || !PROVINCE_NAMES.includes(province)) return null;
+  // 市：合法城市名，或者直辖市时市=省本身；填了不在列表里的就当没选
+  const cityRaw = asString(location?.city);
+  const city = cityRaw && (citiesOf(province).includes(cityRaw) || cityRaw === province) ? cityRaw : citiesOf(province).length === 0 ? province : null;
+  return {
+    province,
+    city,
+    specific: asString(location?.specific),
+    detail: location?.detail !== false,
+    overview: location?.overview === true,
+  };
 }
 
 /** 收集 JSON 里引用到的所有地址（完整 URL 和 pathname 都记下），清理孤儿文件用。 */

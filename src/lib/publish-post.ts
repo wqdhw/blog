@@ -16,8 +16,16 @@ export type PostMedia = {
   kind?: "image" | "video";
 };
 
-/** 拍摄地点：文字 + 在哪里显示 */
-export type PostLocation = { text: string; detail: boolean; overview: boolean };
+/** 拍摄地点：省/市/具体位置 + 在哪里显示（足迹按省市点亮） */
+export type PostLocation = {
+  province: string;
+  city?: string | null;
+  specific?: string | null;
+  /** 展示文字（省 · 市 · 具体位置），buildPost 写进文件头 */
+  text?: string;
+  detail: boolean;
+  overview: boolean;
+};
 
 /** 食谱的一步：做法说明 + 可选的步骤照片（新文件名或已有地址） */
 export type PostStep = { text: string; photo?: string | null; photoUrl?: string | null };
@@ -48,7 +56,7 @@ export function buildPost(post: {
     `tags: [${post.tags.map(q).join(", ")}]`,
     post.summary ? `summary: ${q(post.summary)}` : null,
     post.kind ? `kind: ${q(post.kind)}` : null,
-    post.location ? `location: ${q(post.location.text)}` : null,
+    post.location ? `location: ${q(post.location.text ?? [post.location.province, post.location.city, post.location.specific].filter(Boolean).join(" · "))}` : null,
     post.location ? `locationDetail: ${post.location.detail}` : null,
     post.location ? `locationOverview: ${post.location.overview}` : null,
     ...(post.steps && post.steps.length > 0
