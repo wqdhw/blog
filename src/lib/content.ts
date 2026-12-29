@@ -543,7 +543,7 @@ type RemotePostJson = {
   tags?: string[];
   summary?: string | null;
   kind?: string;
-  /** 文章正文（markdown；世界趣味专栏用，图集/食谱不用） */
+  /** 文章正文（markdown；反信息茧房专栏用，图集/食谱不用） */
   body?: unknown;
   location?: { text?: string; scope?: string; province?: string; city?: string; country?: string; specific?: string; detail?: boolean; overview?: boolean } | null;
   media?: RemoteMediaJson[];
