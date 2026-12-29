@@ -587,6 +587,7 @@ export function PublishApp() {
           {
             update: editing ? true : undefined,
             slug: editing?.slug,
+            directUpload: directMode === true,
             title: name,
             date,
             tags: parseTags(tags),
@@ -652,6 +653,7 @@ export function PublishApp() {
           {
             update: editing ? true : undefined,
             slug: editing?.slug,
+            directUpload: directMode === true,
             title: name,
             date,
             tags: parseTags(tags),

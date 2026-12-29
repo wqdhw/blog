@@ -1,55 +1,73 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
+
+/** 每秒跳一次的时钟订阅（useSyncExternalStore 要求快照稳定，按秒取整）。 */
+function subscribeSeconds(onChange: () => void) {
+  const timer = setInterval(onChange, 1000);
+  return () => clearInterval(timer);
+}
+const getSecond = () => Math.floor(Date.now() / 1000);
+const getServerSecond = () => 0;
+
+function breakdown(start: Date, now: Date) {
+  let y = now.getFullYear() - start.getFullYear();
+  let mo = now.getMonth() - start.getMonth();
+  let d = now.getDate() - start.getDate();
+  let h = now.getHours() - start.getHours();
+  let mi = now.getMinutes() - start.getMinutes();
+  let s = now.getSeconds() - start.getSeconds();
+  if (s < 0) { s += 60; mi -= 1; }
+  if (mi < 0) { mi += 60; h -= 1; }
+  if (h < 0) { h += 24; d -= 1; }
+  if (d < 0) { d += new Date(now.getFullYear(), now.getMonth(), 0).getDate(); mo -= 1; }
+  if (mo < 0) { mo += 12; y -= 1; }
+  return { y, mo, d, h, mi, s };
+}
+
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
 
 /**
- * 「在一起第 N 天」小组件：整行手写体，低调地写在首页开场下面。
- * 小巧思：除天数外，还提示最近的里程碑（下一个整百天，或下一个周年纪念日）。
- * 数字在客户端实时计算，页面开着跨天会自动更新。
+ * 「在一起」计时器：第一行年月日时分秒跳动，第二行提示最近的周年纪念日。
+ * 日期在客户端实时计算；服务端快照返回 0（表示未水合），水合后自动纠正。
  */
 export function AnniversaryBadge({ date }: { date: string }) {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    // 跨天时重新渲染一次（分钟级轮询足够）
-    const timer = setInterval(() => setTick((t) => t + 1), 60_000);
-    return () => clearInterval(timer);
-  }, []);
+  const second = useSyncExternalStore(subscribeSeconds, getSecond, getServerSecond);
 
-  if (!date) return null;
+  if (!date || second === 0) return null;
   const start = new Date(`${date}T00:00:00`);
-  const now = new Date();
+  const now = new Date(second * 1000);
   if (Number.isNaN(start.getTime()) || now < start) return null;
 
-  const days = Math.floor((now.getTime() - start.getTime()) / 86_400_000) + 1;
+  const { y, mo, d, h, mi, s } = breakdown(start, now);
 
-  // 最近的里程碑：下一个整百天 vs 下一周年
-  const nextHundred = Math.ceil(days / 100) * 100;
+  // 第二行：距离下一周年还有多少天
   const nextAnniversary = new Date(start);
   nextAnniversary.setFullYear(start.getFullYear() + Math.max(1, now.getFullYear() - start.getFullYear()));
   if (now.getMonth() === start.getMonth() && now.getDate() === start.getDate()) {
-    // 今天正是周年
     nextAnniversary.setFullYear(now.getFullYear());
   } else if (nextAnniversary <= now) {
     nextAnniversary.setFullYear(nextAnniversary.getFullYear() + 1);
   }
   const daysToAnniversary = Math.ceil((nextAnniversary.getTime() - now.getTime()) / 86_400_000);
-  const daysToHundred = nextHundred - days;
-
-  const milestone =
-    daysToAnniversary > 0 && daysToAnniversary <= daysToHundred
-      ? `还有 ${daysToAnniversary} 天就在一起满 ${nextAnniversary.getFullYear() - start.getFullYear()} 年啦`
-      : `还有 ${daysToHundred} 天就是第 ${nextHundred} 天`;
+  const years = nextAnniversary.getFullYear() - start.getFullYear();
 
   return (
-    <p className="text-center font-serif text-muted">
-      在一起的第
-      <span suppressHydrationWarning className="mx-2 text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
-        {days}
-      </span>
-      天
-      <span suppressHydrationWarning className="ml-3 text-sm text-faint">
-        {milestone}
-      </span>
-    </p>
+    <div className="text-center">
+      <p className="font-serif text-base text-muted sm:text-lg">
+        在一起
+        <span suppressHydrationWarning className="mx-1.5 font-bold text-foreground">
+          {y} 年 {mo} 个月 {d} 天
+        </span>
+        <span suppressHydrationWarning aria-hidden="true" className="tabular-nums">
+          {pad(h)}:{pad(mi)}:{pad(s)}
+        </span>
+      </p>
+      <p suppressHydrationWarning className="mt-1.5 text-xs text-faint">
+        还有 {daysToAnniversary} 天，就在一起满 {years} 年啦
+      </p>
+    </div>
   );
 }

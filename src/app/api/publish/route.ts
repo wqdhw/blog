@@ -61,6 +61,7 @@ type Payload = {
   get?: unknown;
   update?: unknown;
   presign?: unknown;
+  directUpload?: unknown;
   slug?: unknown;
 };
 
@@ -114,12 +115,14 @@ function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok
 
   const incomingFiles = Array.isArray(body.files) ? (body.files as IncomingFile[]) : [];
   if (incomingFiles.length > 200) return { ok: false, error: "一次最多 200 个文件", status: 400 };
+  // 直传模式：文件已由浏览器直接 PUT 进存储（uploads/<uploadId>/），提交里只有文件名
+  const directUpload = body.directUpload === true;
   for (const f of incomingFiles) {
     if (typeof f?.name !== "string") return { ok: false, error: "文件数据格式不对", status: 400 };
     if (!/^[^/\\]+\.[A-Za-z0-9]+$/.test(f.name) || f.name.includes("..")) return { ok: false, error: `文件名不对：${f.name.slice(0, 40)}`, status: 400 };
     const hasData = typeof f.data === "string";
     const hasChunks = typeof f.chunks === "number" && f.chunks > 0;
-    if (!hasData && !hasChunks) return { ok: false, error: `「${f.name}」缺少文件数据`, status: 400 };
+    if (!hasData && !hasChunks && !directUpload) return { ok: false, error: `「${f.name}」缺少文件数据`, status: 400 };
     if (hasChunks && (f.chunks as number) > 80) return { ok: false, error: `「${f.name}」分块太多`, status: 400 };
     if (hasData) {
       const dataStr = f.data as string;

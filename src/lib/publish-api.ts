@@ -44,6 +44,8 @@ export async function publishViaRelay(
     /** 更新模式：slug 指向要修改的文章；不传就是发布新文章 */
     update?: boolean;
     slug?: string;
+    /** 直传模式：文件已由浏览器直接 PUT 进存储（服务端只做复制和登记） */
+    directUpload?: boolean;
     title: string;
     date: string;
     tags: string[];
