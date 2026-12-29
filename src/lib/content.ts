@@ -779,8 +779,7 @@ export const getContent = cache(async (): Promise<BlogContent> => {
   return loadContent();
 });
 
-export const postHref = (slug: string) => `/posts/${encodeURIComponent(slug)}`;
-export const tagHref = (slug: string) => `/tags/${encodeURIComponent(slug)}`;
+export { postHref, tagHref } from "./urls";
 
 function toListItem(post: Post): PostListItem {
   const { slug, title, summary, kind, publishedAt, tags, cover, photoCount, videoCount, draft, location, locationProvince, locationCity, locationOverview } = post;

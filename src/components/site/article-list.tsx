@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { PostListItem } from "@/lib/content-types";
-import { postHref } from "@/lib/content";
+import { postHref } from "@/lib/urls";
 import { formatDate, readingTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { Thumb } from "./pic";

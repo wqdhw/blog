@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { Tag } from "@/lib/content-types";
-import { tagHref } from "@/lib/content";
+import { tagHref } from "@/lib/urls";
 import { cn } from "@/lib/cn";
 
 /** 标签胶囊；tag 有 slug 时可以点击跳到标签页。 */
