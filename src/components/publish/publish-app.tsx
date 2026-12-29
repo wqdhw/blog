@@ -678,6 +678,8 @@ export function PublishApp() {
           updated: !!editing,
         });
       }
+      // 完成页在页面顶部：发布完回到顶部（滚动位置此前停在表单底部）
+      window.scrollTo({ top: 0, behavior: "instant" });
     } catch (err) {
       if (controller.signal.aborted) {
         setItems((prev) => prev.map((item) => (item.state === "working" ? { ...item, state: "waiting" } : item)));
