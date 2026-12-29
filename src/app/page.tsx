@@ -45,21 +45,21 @@ export default async function HomePage() {
 
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
-          <SectionHeading script="gallery" title="照片与视频" subtitle="图集：点开看大图，手机上可以滑动" />
+          <SectionHeading script="gallery" title="照片与视频" />
           {albumsRes.items.length > 0 ? <MediaGrid posts={albumsRes.items} priorityCount={2} /> : <EmptyLine text="还没有发过照片或视频。" />}
           <MoreLink href="/photos">进入照片墙</MoreLink>
         </div>
       </section>
 
       <section className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
-        <SectionHeading script="canteen" title="五星食堂" subtitle="家常菜谱，一步一步照着做" />
+        <SectionHeading script="canteen" title="五星食堂" />
         {recipesRes.items.length > 0 ? <MediaGrid posts={recipesRes.items} /> : <EmptyLine text="还没有写过菜谱。发一条「五星食堂」试试。" />}
         <MoreLink href="/canteen">进入五星食堂</MoreLink>
       </section>
 
       <section className="band-alt bg-[#f6f6f7] py-16 sm:py-24">
         <div className="mx-auto w-full max-w-6xl px-5 sm:px-8">
-          <SectionHeading script="latest" title="最新文章" subtitle="学习笔记、想法和记录" />
+          <SectionHeading script="latest" title="最新文章" />
           {articlesRes.items.length > 0 ? <ArticleList posts={articlesRes.items} /> : <EmptyLine text="还没有写过文章。" />}
           <MoreLink href="/posts">全部文章</MoreLink>
         </div>

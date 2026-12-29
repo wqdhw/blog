@@ -42,7 +42,6 @@ export function Hero({ post }: { post: PostListItem }) {
     formatDate(post.publishedAt),
     post.kind === "album" && !isVideo ? `${post.photoCount} 张${post.videoCount > 0 ? ` · ${post.videoCount} 段视频` : ""}` : null,
   ].filter(Boolean);
-  const cta = isVideo ? "观看" : post.kind === "album" ? "查看照片" : "阅读";
 
   return (
     <>
@@ -86,15 +85,6 @@ export function Hero({ post }: { post: PostListItem }) {
           {post.summary && (
             <p className="mx-auto mt-8 max-w-md text-sm leading-relaxed text-muted sm:text-base">{post.summary}</p>
           )}
-          <Link
-            href={postHref(post.slug)}
-            className="mt-8 inline-flex items-baseline gap-1 text-base text-accent underline decoration-wavy decoration-accent/40 decoration-1 underline-offset-8 transition hover:opacity-70"
-          >
-            {cta}
-            <span aria-hidden="true" className="font-serif not-italic">
-              ↘
-            </span>
-          </Link>
         </div>
       </section>
     </>
