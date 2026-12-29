@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { StyleToggle } from "@/components/site/style-toggle";
 import { siteConfig } from "@/site.config";
 import { getStats } from "@/lib/content";
 
@@ -11,6 +10,7 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
       { label: "文章", href: "/posts" },
       { label: "照片与视频", href: "/photos" },
       { label: "五星食堂", href: "/canteen" },
+      { label: "足迹", href: "/footprints" },
       { label: "标签", href: "/tags" },
       { label: "留言板", href: "/guestbook" },
     ],
@@ -18,7 +18,7 @@ const COLUMNS: { title: string; links: { label: string; href: string }[] }[] = [
   { title: "关于", links: [{ label: "关于本站", href: "/about" }, ...siteConfig.links] },
 ];
 
-/** 纯黑页脚：衬线体站名、手写体标语、链接分栏和大号统计数字。 */
+/** 纸面页脚：手写体站名和标语、链接分栏、大号统计数字。 */
 export async function SiteFooter() {
   const stats = await getStats();
   const numbers = [
@@ -27,13 +27,13 @@ export async function SiteFooter() {
     [stats.videos, "段视频"],
   ];
   return (
-    <footer className="site-footer mt-20 bg-ink text-white sm:mt-28">
+    <footer className="mt-20 border-t border-border bg-[#f4f2ec] text-foreground sm:mt-28">
       <div className="mx-auto w-full max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
         <div className="grid gap-12 md:grid-cols-2 md:gap-16">
           <div>
             <div className="font-serif text-3xl font-bold tracking-tight sm:text-4xl">{siteConfig.title}</div>
-            {siteConfig.tagline && <p className="mt-2 font-script text-3xl text-white/70">{siteConfig.tagline}</p>}
-            <p className="mt-5 max-w-sm text-sm leading-relaxed text-white/60">{siteConfig.description}</p>
+            {siteConfig.tagline && <p className="mt-2 font-script text-3xl text-accent">{siteConfig.tagline}</p>}
+            <p className="mt-5 max-w-sm text-sm leading-relaxed text-muted">{siteConfig.description}</p>
           </div>
 
           <div>
@@ -41,7 +41,7 @@ export async function SiteFooter() {
               {numbers.map(([n, label]) => (
                 <div key={label}>
                   <dd className="font-serif text-4xl font-bold tracking-tight tabular-nums sm:text-5xl">{n}</dd>
-                  <dt className="mt-2 text-sm text-white/60">{label}</dt>
+                  <dt className="mt-2 text-sm text-faint">{label}</dt>
                 </div>
               ))}
             </dl>
@@ -49,17 +49,17 @@ export async function SiteFooter() {
               {COLUMNS.map((col) => (
                 <div key={col.title}>
                   <div className="mb-4 text-base font-semibold">{col.title}</div>
-                  <ul className="space-y-3 text-sm text-white/70">
+                  <ul className="space-y-3 text-sm text-muted">
                     {col.links.map((link) =>
                       link.href.startsWith("/") ? (
                         <li key={link.href}>
-                          <Link href={link.href} className="transition hover:text-white">
+                          <Link href={link.href} className="transition hover:text-accent">
                             {link.label}
                           </Link>
                         </li>
                       ) : (
                         <li key={link.href}>
-                          <a href={link.href} target="_blank" rel="noopener noreferrer" className="transition hover:text-white">
+                          <a href={link.href} target="_blank" rel="noopener noreferrer" className="transition hover:text-accent">
                             {link.label}
                           </a>
                         </li>
@@ -72,15 +72,12 @@ export async function SiteFooter() {
           </div>
         </div>
 
-        <div className="mt-14 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-white/50">
+        <div className="mt-14 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-6 text-xs text-faint">
           <span>
             © {new Date().getFullYear()} {siteConfig.title}
             {siteConfig.author ? ` · ${siteConfig.author}` : ""}
           </span>
-          <span className="inline-flex items-center gap-4">
-            <StyleToggle className="border-white/25 text-white/60 hover:border-white hover:text-white" />
-            用 Next.js 构建
-          </span>
+          <span>用 Next.js 构建</span>
         </div>
       </div>
     </footer>

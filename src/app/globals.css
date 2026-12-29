@@ -1,50 +1,7 @@
 @import "tailwindcss";
 
-/* 深色模式由 class 驱动（layout 里的内联脚本按系统偏好设置 .dark）：
-   这样「灵感手账」风格可以强制纸白外观，不被系统深色干扰 */
-@custom-variant dark (&:where(.dark, .dark *));
-
-/* ---------- 设计变量（参考 MiniMax：纯白底、近黑文字、珊瑚红到橙的渐变） ---------- */
+/* ---------- 设计变量：「灵感手账」风格（参考喜茶官网版式：纸白底、手写体标题、拍立得照片、涂鸦点缀） ---------- */
 :root {
-  --background: #ffffff;
-  --foreground: #0a0a0a;
-  --muted: #595959;
-  --faint: #9a9a9a;
-  --border: #ececec;
-  --card: #ffffff;
-  --accent: #ff3b5c;
-  --accent-soft: #fff0f3;
-  --code-bg: #f5f5f5;
-  --pre-bg: #141414;
-  --pre-fg: #f2f2f2;
-  /* 页脚和深色区块的黑，不随深浅模式变化 */
-  --ink: #0a0a0b;
-  /* 字体栈放变量里，风格切换时整体替换 */
-  --font-sans-stack: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
-    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
-  --font-serif-stack: "Noto Serif SC Variable", "Songti SC", "STSong", "Noto Serif CJK SC",
-    "Source Han Serif SC", serif;
-  --font-script-stack: "Caveat Variable", "Segoe Script", "Bradley Hand", cursive;
-}
-
-.dark {
-  --background: #0b0b0b;
-  --foreground: #f3f3f3;
-  --muted: #a6a6a6;
-  --faint: #6e6e6e;
-  --border: #242424;
-  --card: #151515;
-  --accent: #ff6b81;
-  --accent-soft: #2a1218;
-  --code-bg: #1b1b1b;
-  --pre-bg: #0d0d0d;
-  --pre-fg: #e8e8e8;
-  color-scheme: dark;
-}
-
-/* ---------- 「灵感手账」风格（参考喜茶官网：纸白底、手写体标题、拍立得照片、涂鸦点缀） ---------- */
-/* 属性选择器的优先级高于 .dark 和 :root，所以无论系统深浅，手账风都是纸白 */
-html[data-theme="zine"] {
   color-scheme: light;
   --background: #faf9f5;
   --foreground: #1c1917;
@@ -55,8 +12,12 @@ html[data-theme="zine"] {
   --accent: #2f9d63;
   --accent-soft: #e8f5ee;
   --code-bg: #f1efe9;
+  --pre-bg: #141414;
+  --pre-fg: #f2f2f2;
   --ink: #16130f;
-  /* 标题和手写标签换霞鹜文楷（开源手写风楷体，按需分块加载） */
+  --font-sans-stack: -apple-system, BlinkMacSystemFont, "PingFang SC", "HarmonyOS Sans SC", "MiSans",
+    "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
+  /* 标题和手写标签用霞鹜文楷（开源手写风楷体，按需分块加载） */
   --font-serif-stack: "LXGW WenKai Screen", "Noto Serif SC Variable", "Songti SC", serif;
   --font-script-stack: "LXGW WenKai Screen", "Caveat Variable", cursive;
 }
@@ -294,17 +255,9 @@ body {
   font-weight: 700;
 }
 
-/* ---------- 「灵感手账」风格的专属细节 ---------- */
-/* 两套格局：同一内容渲染两份 DOM，按风格显隐（内联脚本在绘制前设置，无闪烁） */
-html:not([data-theme="zine"]) .zine-only {
-  display: none !important;
-}
-html[data-theme="zine"] .magazine-only {
-  display: none !important;
-}
-
+/* ---------- 手账风专属细节 ---------- */
 /* 拍立得照片卡：白边厚底 + 投影 + 轻微倾斜（tilt-alt 反向） */
-[data-theme="zine"] .photo-frame {
+.photo-frame {
   border-radius: 16px;
   box-shadow:
     0 1px 2px rgba(28, 25, 23, 0.07),
@@ -312,16 +265,16 @@ html[data-theme="zine"] .magazine-only {
   rotate: -0.6deg;
   transition: rotate 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), scale 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-[data-theme="zine"] .photo-frame.tilt-alt {
+.photo-frame.tilt-alt {
   rotate: 0.6deg;
 }
-[data-theme="zine"] .photo-frame:hover {
+.photo-frame:hover {
   rotate: 0deg;
   scale: 1.01;
 }
 
 /* 宝丽来厚白边：照片在白纸面上留一圈边，底边更厚，像贴在手账里 */
-[data-theme="zine"] .polaroid {
+.polaroid {
   background: #fff;
   padding: 8px 8px 14px;
   border-radius: 6px;
@@ -331,10 +284,10 @@ html[data-theme="zine"] .magazine-only {
     0 1px 3px rgba(28, 25, 23, 0.1),
     0 10px 24px rgba(28, 25, 23, 0.12);
 }
-[data-theme="zine"] .polaroid img {
+.polaroid img {
   border-radius: 2px;
 }
-[data-theme="zine"] .prose-blog img {
+.prose-blog img {
   background: #fff;
   padding: 5px 5px 16px;
   border-radius: 6px;
@@ -346,7 +299,7 @@ html[data-theme="zine"] .magazine-only {
 }
 
 /* 手写英文小标签带一道波浪线，像用彩笔画出来的 */
-[data-theme="zine"] .font-script {
+.font-script {
   text-decoration: underline;
   text-decoration-style: wavy;
   text-decoration-thickness: 1px;
@@ -356,20 +309,20 @@ html[data-theme="zine"] .magazine-only {
 
 /* —— 手账风的整体格局（参考喜茶官网版式） —— */
 /* 区块标题：更大的手写字、更宽的字距和留白 */
-[data-theme="zine"] .section-heading {
+.section-heading {
   margin-bottom: 3.5rem;
 }
-[data-theme="zine"] .section-heading h2 {
+.section-heading h2 {
   font-size: 2.1rem;
   font-weight: 500;
   letter-spacing: 0.08em;
 }
-[data-theme="zine"] .section-heading p {
+.section-heading p {
   margin-top: 1rem;
 }
 
 /* 「查看全部」从胶囊按钮变成手写的「↘ 探索更多」式链接 */
-[data-theme="zine"] .more-link {
+.more-link {
   height: auto;
   padding: 0 0.2rem;
   border: 0;
@@ -384,72 +337,44 @@ html[data-theme="zine"] .magazine-only {
   text-underline-offset: 8px;
   transition: opacity 0.2s;
 }
-[data-theme="zine"] .more-link:hover {
+.more-link:hover {
   border: 0;
   color: var(--accent);
   opacity: 0.7;
 }
-[data-theme="zine"] .more-link > span[aria-hidden="true"] {
+.more-link > span[aria-hidden="true"] {
   display: none;
 }
-[data-theme="zine"] .more-link::after {
+.more-link::after {
   content: "↘";
   margin-left: 0.35rem;
 }
 
 /* 文章列表：分隔线从实线变成虚线，像目录页 */
-[data-theme="zine"] .article-list {
+.article-list {
   border-top: 0;
 }
-[data-theme="zine"] .article-list > * {
+.article-list > * {
   border-top: 0;
   border-bottom: 1px dashed var(--border);
 }
-[data-theme="zine"] .article-list > *:last-child {
+.article-list > *:last-child {
   border-bottom: 0;
 }
 /* 行内的标签小胶囊换成虚线边 */
-[data-theme="zine"] .article-list ul {
+.article-list ul {
   border: 0;
 }
-[data-theme="zine"] .article-list ul li {
+.article-list ul li {
   border-style: dashed;
 }
 
 /* 灰色衬底区块换成米色调 */
-[data-theme="zine"] .band-alt {
+.band-alt {
   background: #f3f1ea;
 }
 
-/* 页脚翻成纸面：黑底白字全部换成纸面墨字 */
-[data-theme="zine"] .site-footer {
-  background: #f4f2ec;
-  color: var(--foreground);
-  border-top: 1px solid var(--border);
-}
-[data-theme="zine"] .site-footer [class*="text-white"] {
-  color: var(--muted);
-}
-[data-theme="zine"] .site-footer .font-serif,
-[data-theme="zine"] .site-footer dd {
-  color: var(--foreground);
-}
-[data-theme="zine"] .site-footer .font-script {
-  color: var(--accent);
-}
-[data-theme="zine"] .site-footer [class*="border-white"] {
-  border-color: var(--border);
-}
-[data-theme="zine"] .site-footer .style-toggle {
-  border-color: var(--border);
-  color: var(--muted);
-}
-[data-theme="zine"] .site-footer .style-toggle:hover {
-  border-color: var(--foreground);
-  color: var(--foreground);
-}
-
 /* 正文链接笔迹更粗一点，像钢笔写的 */
-[data-theme="zine"] .prose-blog a {
+.prose-blog a {
   text-decoration-thickness: 1.5px;
 }

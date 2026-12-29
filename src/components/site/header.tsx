@@ -4,7 +4,6 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { siteConfig } from "@/site.config";
-import { StyleToggle, useBlogStyle } from "@/components/site/style-toggle";
 import { cn } from "@/lib/cn";
 
 const NAV = [
@@ -12,6 +11,7 @@ const NAV = [
   { href: "/posts", label: "文章" },
   { href: "/photos", label: "照片与视频" },
   { href: "/canteen", label: "五星食堂" },
+  { href: "/footprints", label: "足迹" },
   { href: "/tags", label: "标签" },
   { href: "/guestbook", label: "留言" },
   { href: "/about", label: "关于" },
@@ -24,8 +24,6 @@ const NAV = [
 export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
-  // 手账风的首页开场是白纸，页头不能再用白字（杂志风压在深色封面上才用）
-  const style = useBlogStyle();
   const pathname = usePathname();
   // 换页面时收起菜单（浏览器的前进/后退也会触发）
   const [seenPath, setSeenPath] = useState(pathname);
@@ -49,7 +47,9 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
     };
   }, [open]);
 
-  const light = overlay && !scrolled && !open && style !== "zine";
+  // 其它页面的封面是照片：页头压在照片上时用白字；
+  // 首页的手账开场是白纸，页头保持墨色字
+  const light = overlay && !scrolled && !open && pathname !== "/";
 
   // 菜单层放在 header 外面：header 带毛玻璃效果时，里面的 fixed 元素会被限制在 header 的范围内
   return (
@@ -90,10 +90,6 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
             );
           })}
         </nav>
-
-        <div className="hidden sm:block">
-          <StyleToggle />
-        </div>
 
         <button
           type="button"
@@ -137,9 +133,6 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
               </Link>
             ))}
           </nav>
-          <div className="px-6" onClick={() => setOpen(false)}>
-            <StyleToggle />
-          </div>
           <p className="mt-auto px-6 pb-10 text-sm text-faint">{siteConfig.description}</p>
         </div>
       )}
