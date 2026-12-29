@@ -10,7 +10,7 @@ export const siteConfig = {
   /** 手写体点缀（页脚标语），留空则不显示 */
   tagline: "notes & photos",
   /** 在一起的纪念日（YYYY-MM-DD）。填了日期，首页会显示「在一起第 N 天」的小组件 */
-  anniversary: "",
+  anniversary: "2025-01-19",
   /** 作者名，显示在页脚版权行；留空则不显示 */
   author: "",
   /** 线上地址，用于搜索引擎的规范链接 */
