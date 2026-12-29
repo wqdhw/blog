@@ -2,13 +2,25 @@
  * 发布页生成的文章文件（index.md）。格式和手写的图集一致，见 README「发一组照片」。
  */
 
-export type PostMedia = { file: string; poster?: string | null; caption?: string | null };
+export type PostMedia = {
+  /** 新上传的文件名；编辑已有内容时不传，改传 url */
+  file?: string;
+  /** 编辑模式：已在服务器上的媒体地址（图片为原图地址，视频为视频地址） */
+  url?: string;
+  /** 视频的新封面帧文件名 */
+  poster?: string | null;
+  /** 视频已有的封面帧地址 */
+  posterUrl?: string | null;
+  caption?: string | null;
+  /** 图片/视频；新上传时服务器会按扩展名兜底 */
+  kind?: "image" | "video";
+};
 
 /** 拍摄地点：文字 + 在哪里显示 */
 export type PostLocation = { text: string; detail: boolean; overview: boolean };
 
-/** 食谱的一步：做法说明 + 可选的步骤照片文件名 */
-export type PostStep = { text: string; photo?: string | null };
+/** 食谱的一步：做法说明 + 可选的步骤照片（新文件名或已有地址） */
+export type PostStep = { text: string; photo?: string | null; photoUrl?: string | null };
 
 /** 标签输入框的内容（逗号分隔）→ 标签列表 */
 export function parseTags(input: string): string[] {
@@ -40,9 +52,9 @@ export function buildPost(post: {
     post.location ? `locationDetail: ${post.location.detail}` : null,
     post.location ? `locationOverview: ${post.location.overview}` : null,
     ...(post.steps && post.steps.length > 0
-      ? ["steps:", ...post.steps.flatMap((s) => [`  - text: ${q(s.text)}`, s.photo ? `    photo: ${q(s.photo)}` : null])]
+      ? ["steps:", ...post.steps.flatMap((s) => [`  - text: ${q(s.text)}`, s.photo ? `    photo: ${q(s.photo)}` : null, s.photoUrl ? `    photoUrl: ${q(s.photoUrl)}` : null])]
       : []),
-    ...(post.kind === "recipe" ? [] : ["media:", ...post.media!.flatMap((m) => [`  - file: ${q(m.file)}`, m.poster ? `    poster: ${q(m.poster)}` : null, m.caption ? `    caption: ${q(m.caption)}` : null])]),
+    ...(post.kind === "recipe" ? [] : ["media:", ...(post.media ?? []).flatMap((m) => [m.file ? `  - file: ${q(m.file)}` : m.url ? `  - url: ${q(m.url)}` : null, m.poster ? `    poster: ${q(m.poster)}` : null, m.posterUrl ? `    posterUrl: ${q(m.posterUrl)}` : null, m.caption ? `    caption: ${q(m.caption)}` : null])]),
     "---",
     "",
   ];

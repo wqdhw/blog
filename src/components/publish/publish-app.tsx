@@ -4,30 +4,33 @@ import { useId, useRef, useState, useSyncExternalStore, type FormEvent, type Rea
 import Link from "next/link";
 import { siteConfig } from "@/site.config";
 import { cn } from "@/lib/cn";
-import { bytesToBase64, deletePublishedPost, INLINE_MAX, listPublishedPosts, publishViaRelay, uploadChunksToRelay, verifyPassword, type PublishedPostInfo, type RelayUploadedFile } from "@/lib/publish-api";
+import { bytesToBase64, deletePublishedPost, fetchPublishedPost, INLINE_BUDGET, INLINE_MAX, listPublishedPosts, publishViaRelay, uploadChunksToRelay, verifyPassword, type PublishedPostInfo, type RelayUploadedFile } from "@/lib/publish-api";
 import { buildPost, parseTags, type PostMedia, type PostStep } from "@/lib/publish-post";
-import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
+import { extOf, grabPoster, keepOriginal, localDate, mbOf, MAX_BYTES, mediaKindOf, readGeo, readTakenTime, readVideoGeo, readVideoTakenTime, reverseGeocode, uploadCheck, type PhotoGeo } from "@/lib/publish-media";
 import { getServerSettings, getSettings, saveSettings, subscribe } from "@/lib/publish-settings";
 
 type Item = {
   id: string;
-  file: File;
+  /** 新选的文件；编辑已有内容时为 null（媒体已在服务器上，走 existing 引用） */
+  file: File | null;
   kind: "image" | "video";
-  /** 本地预览地址（object URL），移除时释放 */
+  /** 预览地址：新文件是本地 object URL，已有媒体是远程封面 */
   preview: string;
   caption: string;
   state: "waiting" | "working" | "done" | "skipped";
   /** 跳过的原因 */
   note?: string;
+  /** 编辑模式：已在服务器上的媒体（url 保留不重传；posterUrl 仅视频有） */
+  existing?: { url: string; posterUrl: string | null };
 };
 
-/** 食谱的一步：做法说明 + 可选的步骤照片 */
-type Step = { id: string; text: string; photo: File | null; preview: string | null };
+/** 食谱的一步：做法说明 + 可选的步骤照片（新文件或已有的服务器地址） */
+type Step = { id: string; text: string; photo: File | null; preview: string | null; existingUrl?: string | null };
 
 type Phase =
   | { status: "idle" }
   | { status: "running"; done: number; total: number; label: string }
-  | { status: "done"; title: string; slug: string; commitUrl: string | null; skipped: string[] }
+  | { status: "done"; title: string; slug: string; commitUrl: string | null; skipped: string[]; updated?: boolean }
   | { status: "error"; message: string };
 
 const PRIMARY =
@@ -43,6 +46,16 @@ function uid(): string {
   return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
     ? crypto.randomUUID()
     : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+/** 条目的显示名：新文件用文件名；已有媒体从服务器地址里取。 */
+function itemNameOf(item: Item): string {
+  if (item.file) return item.file.name;
+  try {
+    return decodeURIComponent(item.existing?.url.split("/").pop() ?? "已有媒体");
+  } catch {
+    return "已有媒体";
+  }
 }
 
 function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (id: string, hintId: string | undefined) => ReactNode }) {
@@ -150,6 +163,9 @@ export function PublishApp() {
   const [manageBusy, setManageBusy] = useState<string | null>(null);
   const [manageConfirm, setManageConfirm] = useState<string | null>(null);
   const [manageError, setManageError] = useState<string | null>(null);
+  // 编辑模式：正在修改哪一篇（null = 发布新内容）
+  const [editing, setEditing] = useState<{ slug: string; kind: "album" | "recipe" } | null>(null);
+  const [editLoading, setEditLoading] = useState<string | null>(null);
 
   const picker = useRef<HTMLInputElement>(null);
   const stepPicker = useRef<HTMLInputElement>(null);
@@ -187,8 +203,12 @@ export function PublishApp() {
     let geoFile = "";
     let earliest: Date | null = null;
     for (const item of candidates) {
-      if (item.kind !== "image") continue;
-      const [g, taken] = await Promise.all([readGeo(item.file), readTakenTime(item.file)]);
+      if (!item.file) continue;
+      // 照片读 EXIF；视频读容器元数据（iPhone 的 GPS、mvhd 创建时间），读不到就跳过
+      const [g, taken] = await Promise.all([
+        item.kind === "image" ? readGeo(item.file) : readVideoGeo(item.file),
+        item.kind === "image" ? readTakenTime(item.file) : readVideoTakenTime(item.file),
+      ]);
       if (g && !geo) {
         geo = g;
         geoFile = item.file.name;
@@ -221,7 +241,7 @@ export function PublishApp() {
   }
 
   function removeItem(item: Item) {
-    URL.revokeObjectURL(item.preview);
+    if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
     setItems((prev) => prev.filter((x) => x.id !== item.id));
   }
 
@@ -267,16 +287,17 @@ export function PublishApp() {
     setSteps((prev) =>
       prev.map((s) => {
         if (s.id !== id) return s;
-        if (s.preview) URL.revokeObjectURL(s.preview);
-        return { ...s, photo: file, preview: URL.createObjectURL(file) };
+        if (s.preview?.startsWith("blob:")) URL.revokeObjectURL(s.preview);
+        // 换新照片就不再引用服务器上的旧照片
+        return { ...s, photo: file, preview: URL.createObjectURL(file), existingUrl: null };
       }),
     );
   }
 
-  /** 回到空白表单（令牌保留） */
+  /** 回到空白表单（令牌保留）；编辑状态一并退出 */
   function reset() {
-    for (const item of items) URL.revokeObjectURL(item.preview);
-    for (const s of steps) if (s.preview) URL.revokeObjectURL(s.preview);
+    for (const item of items) if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
+    for (const s of steps) if (s.preview?.startsWith("blob:")) URL.revokeObjectURL(s.preview);
     setItems([]);
     setSteps([]);
     setTitle("");
@@ -289,6 +310,7 @@ export function PublishApp() {
     setDateNote(null);
     dateTouched.current = false;
     setRejected([]);
+    setEditing(null);
     setPhase({ status: "idle" });
   }
 
@@ -330,6 +352,70 @@ export function PublishApp() {
     }
   }
 
+  /** 进入编辑模式：把服务器上的文章读回来填进表单 */
+  async function startEdit(post: PublishedPostInfo) {
+    if (running || editLoading) return;
+    setEditLoading(post.slug);
+    setManageError(null);
+    setManageConfirm(null);
+    try {
+      const full = await fetchPublishedPost(settings.password, post.slug);
+      const oldDate = new Date(full.date);
+      // 清掉当前表单里的本地预览
+      for (const item of items) if (item.preview.startsWith("blob:")) URL.revokeObjectURL(item.preview);
+      for (const s of steps) if (s.preview?.startsWith("blob:")) URL.revokeObjectURL(s.preview);
+      setTitle(full.title);
+      setDate(Number.isNaN(oldDate.getTime()) ? localDate() : localDate(oldDate));
+      setTagsDraft(full.tags.join(", "));
+      setSummary(full.summary ?? "");
+      setDateNote(null);
+      dateTouched.current = true;
+      if (full.kind === "album") {
+        setMode("album");
+        setLocation(full.location?.text ?? "");
+        setLocDetail(full.location ? full.location.detail !== false : true);
+        setLocOverview(full.location ? full.location.overview === true : true);
+        setGeoNote(full.location?.text ? "编辑模式：地点沿用原文，可修改" : null);
+        setItems(
+          full.media.map((m) => ({
+            id: uid(),
+            kind: m.kind,
+            file: null,
+            preview: m.thumb ?? m.src ?? m.videoSrc ?? "",
+            caption: m.caption ?? "",
+            state: "waiting" as const,
+            existing: { url: (m.videoSrc ?? m.src) as string, posterUrl: m.kind === "video" ? (m.src ?? null) : null },
+          })),
+        );
+        setSteps([]);
+      } else {
+        setMode("recipe");
+        setLocation("");
+        setLocDetail(true);
+        setLocOverview(true);
+        setGeoNote(null);
+        setItems([]);
+        setSteps(
+          full.steps.map((s) => ({
+            id: uid(),
+            text: s.text,
+            photo: null,
+            preview: s.photo?.src ?? null,
+            existingUrl: s.photo?.src ?? null,
+          })),
+        );
+      }
+      setRejected([]);
+      setEditing({ slug: post.slug, kind: full.kind });
+      setPhase({ status: "idle" });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      setManageError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setEditLoading(null);
+    }
+  }
+
   async function publish() {
     const name = title.trim();
     if (!name || running) return;
@@ -344,12 +430,35 @@ export function PublishApp() {
     try {
       const files: RelayUploadedFile[] = [];
       const skipped: string[] = [];
+      // 平台限制单请求约 4.5 MB：小文件虽然能内联，也要算总量，
+      // 超出预算的自动改走分块上传（一次发十几张小照片也不会 413）
+      let inlineBytes = 0;
+      const pushFile = async (blob: Blob, name: string, onProgress?: (label: string) => void) => {
+        if (blob.size <= INLINE_MAX && inlineBytes + blob.size <= INLINE_BUDGET) {
+          inlineBytes += blob.size;
+          files.push({ name, data: bytesToBase64(new Uint8Array(await blob.arrayBuffer())) });
+        } else {
+          files.push({ name, chunks: await uploadChunksToRelay(settings.password, uploadId, blob, name, controller.signal, onProgress) });
+        }
+      };
 
       if (mode === "album") {
         const media: PostMedia[] = [];
         for (const [i, item] of items.entries()) {
           if (controller.signal.aborted) throw new Error("已取消");
           updateItem(item.id, { state: "working", note: undefined });
+          if (item.existing) {
+            // 编辑模式：已在服务器上的媒体直接引用，不重传
+            setPhase({ status: "running", done: i, total: items.length, label: `保留「${itemNameOf(item)}」` });
+            media.push({ url: item.existing.url, posterUrl: item.existing.posterUrl, kind: item.kind, caption: item.caption.trim() || null });
+            updateItem(item.id, { state: "done" });
+            continue;
+          }
+          if (!item.file) {
+            updateItem(item.id, { state: "skipped", note: "文件丢了，请移除后重新添加" });
+            skipped.push("有一项的文件丢了，请移除后重新添加");
+            continue;
+          }
           setPhase({ status: "running", done: i, total: items.length, label: `正在处理 ${item.file.name}` });
           try {
             const number = String(media.length + 1).padStart(2, "0");
@@ -357,25 +466,17 @@ export function PublishApp() {
               // 原图直接上传：不缩放、不重编码
               const image = keepOriginal(item.file);
               const file = `${number}${image.ext}`;
-              files.push(
-                item.file.size <= INLINE_MAX
-                  ? { name: file, data: bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) }
-                  : { name: file, chunks: await uploadChunksToRelay(settings.password, uploadId, item.file, file, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) },
-              );
+              await pushFile(item.file, file, (label) => setPhase({ status: "running", done: i, total: items.length, label }));
               media.push({ file, caption: item.caption.trim() || null });
             } else {
               if (item.file.size > MAX_BYTES) throw new Error(`视频有 ${mbOf(item.file.size)}，超过 50 MB，先压缩或剪短一点`);
               const file = `${number}${extOf(item.file.name)}`;
-              files.push(
-                item.file.size <= INLINE_MAX
-                  ? { name: file, data: bytesToBase64(new Uint8Array(await item.file.arrayBuffer())) }
-                  : { name: file, chunks: await uploadChunksToRelay(settings.password, uploadId, item.file, file, controller.signal, (label) => setPhase({ status: "running", done: i, total: items.length, label })) },
-              );
+              await pushFile(item.file, file, (label) => setPhase({ status: "running", done: i, total: items.length, label }));
               let poster: string | null = null;
               try {
                 const frame = await grabPoster(item.file);
                 poster = `${number}-poster.jpg`;
-                files.push({ name: poster, data: bytesToBase64(new Uint8Array(await frame.blob.arrayBuffer())) });
+                await pushFile(frame.blob, poster);
               } catch {
                 // 抽不出封面帧也能发布，页面上显示占位
               }
@@ -403,18 +504,23 @@ export function PublishApp() {
         });
         const result = await publishViaRelay(
           {
+            update: editing ? true : undefined,
+            slug: editing?.slug,
             title: name,
             date,
             tags: parseTags(tags),
             summary: summary.trim(),
             kind: "album",
             location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
-            // 视频要标明类型并带上封面帧，否则服务器会把视频文件当成图片
+            // 视频要标明类型并带上封面帧，否则服务器会把视频文件当成图片；
+            // 编辑模式里已有的媒体带 url 引用（不重传）
             media: media.map((m) => ({
-              kind: /\.(mp4|mov|webm|m4v)$/i.test(m.file) ? ("video" as const) : ("image" as const),
+              kind: m.kind ?? (m.file && /\.(mp4|mov|webm|m4v)$/i.test(m.file) ? ("video" as const) : ("image" as const)),
               file: m.file,
+              url: m.url,
               poster: m.poster ?? null,
-              caption: m.caption,
+              posterUrl: m.posterUrl ?? null,
+              caption: m.caption ?? null,
             })),
             steps: [],
             indexMd,
@@ -430,6 +536,7 @@ export function PublishApp() {
           slug: result.slug,
           commitUrl: null,
           skipped,
+          updated: !!editing,
         });
       } else {
         // 食谱：步骤按顺序上传，每步的照片按步骤编号命名
@@ -440,16 +547,16 @@ export function PublishApp() {
           if (controller.signal.aborted) throw new Error("已取消");
           setPhase({ status: "running", done: i, total: ordered.length, label: `正在处理第 ${i + 1} 步` });
           let photo: string | null = null;
-          if (s.photo) {
+          let photoUrl: string | null = null;
+          if (s.existingUrl) {
+            // 编辑模式：步骤照片已在服务器上，直接引用
+            photoUrl = s.existingUrl;
+          } else if (s.photo) {
             const image = keepOriginal(s.photo);
             photo = `${String(i + 1).padStart(2, "0")}${image.ext}`;
-            files.push(
-              s.photo.size <= INLINE_MAX
-                ? { name: photo, data: bytesToBase64(new Uint8Array(await s.photo.arrayBuffer())) }
-                : { name: photo, chunks: await uploadChunksToRelay(settings.password, uploadId, s.photo, photo, controller.signal, (label) => setPhase({ status: "running", done: i, total: ordered.length, label })) },
-            );
+            await pushFile(s.photo, photo, (label) => setPhase({ status: "running", done: i, total: ordered.length, label }));
           }
-          stepMeta.push({ text: s.text.trim(), photo });
+          stepMeta.push({ text: s.text.trim(), photo, photoUrl });
         }
         setPhase({ status: "running", done: ordered.length, total: ordered.length, label: "正在提交…" });
         const indexMd = buildPost({
@@ -462,6 +569,8 @@ export function PublishApp() {
         });
         const result = await publishViaRelay(
           {
+            update: editing ? true : undefined,
+            slug: editing?.slug,
             title: name,
             date,
             tags: parseTags(tags),
@@ -469,7 +578,7 @@ export function PublishApp() {
             kind: "recipe",
             location: null,
             media: [],
-            steps: stepMeta.map((s) => ({ text: s.text, photo: s.photo })),
+            steps: stepMeta.map((s) => ({ text: s.text, photo: s.photo, photoUrl: s.photoUrl ?? null })),
             indexMd,
             files,
             uploadId,
@@ -483,6 +592,7 @@ export function PublishApp() {
           slug: result.slug,
           commitUrl: null,
           skipped,
+          updated: !!editing,
         });
       }
     } catch (err) {
@@ -511,8 +621,8 @@ export function PublishApp() {
         <BackLink />
         <section className="mt-8 rounded-3xl bg-ink p-6 text-white sm:p-10">
           <div className="font-script text-3xl text-accent">published</div>
-          <h1 className="mt-1 font-serif text-3xl font-bold tracking-tight sm:text-4xl">已发布「{phase.title}」</h1>
-          <p className="mt-3 text-white/70">网站会在一两分钟后更新。</p>
+          <h1 className="mt-1 font-serif text-3xl font-bold tracking-tight sm:text-4xl">{phase.updated ? "修改已保存" : `已发布「${phase.title}」`}</h1>
+          <p className="mt-3 text-white/70">{phase.updated ? "网页会在一两分钟内更新。" : "网站会在一两分钟后更新。"}</p>
           {phase.skipped.length > 0 && (
             <div className="mt-4 rounded-2xl bg-white/10 p-4 text-sm text-white/80">
               <p className="font-medium text-white">有 {phase.skipped.length} 项没能处理，没有发出去：</p>
@@ -547,6 +657,17 @@ export function PublishApp() {
       </div>
       <p className="mt-2 text-muted">选几张照片或一段视频，写个标题，一两分钟后就能在博客上看到。</p>
 
+      {editing && (
+        <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl bg-accent-soft p-4 text-sm">
+          <span>
+            正在编辑「{title || editing.slug}」——网址保持不变，保存后立即生效。
+          </span>
+          <button type="button" onClick={reset} className="underline underline-offset-4 transition hover:text-foreground">
+            放弃修改
+          </button>
+        </div>
+      )}
+
       <div role="group" aria-label="发布类型" className="mt-6 flex flex-wrap gap-2">
         {(
           [
@@ -558,7 +679,7 @@ export function PublishApp() {
             key={value}
             type="button"
             aria-pressed={mode === value}
-            disabled={running}
+            disabled={running || editing !== null}
             onClick={() => setMode(value)}
             className={cn(
               "min-h-10 rounded-full border px-4 text-sm font-medium transition disabled:opacity-50",
@@ -700,10 +821,11 @@ export function PublishApp() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-sm text-muted">
-                      {item.file.name} · {mbOf(item.file.size)}
+                      {itemNameOf(item)}
+                      {item.file ? ` · ${mbOf(item.file.size)}` : " · 已在服务器上"}
                     </div>
                     <input
-                      aria-label={`${item.file.name} 的说明`}
+                      aria-label={`${itemNameOf(item)} 的说明`}
                       placeholder="说明（可不填）"
                       value={item.caption}
                       onChange={(e) => updateItem(item.id, { caption: e.target.value })}
@@ -714,7 +836,7 @@ export function PublishApp() {
                   </div>
                   <button
                     type="button"
-                    aria-label={`移除 ${item.file.name}`}
+                    aria-label={`移除 ${itemNameOf(item)}`}
                     onClick={() => removeItem(item)}
                     disabled={running}
                     className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-muted transition hover:bg-border hover:text-foreground disabled:opacity-40"
@@ -799,7 +921,7 @@ export function PublishApp() {
                       <img src={step.preview} alt="" className="h-20 w-28 rounded-xl object-cover" />
                       <button
                         type="button"
-                        onClick={() => updateStep(step.id, { photo: null, preview: null })}
+                        onClick={() => updateStep(step.id, { photo: null, preview: null, existingUrl: null })}
                         disabled={running}
                         className="text-sm text-muted transition hover:text-foreground"
                       >
@@ -858,7 +980,13 @@ export function PublishApp() {
           ) : (
             <>
               <button type="button" disabled={!canPublish} onClick={() => void publish()} className={PRIMARY}>
-                {mode === "recipe" ? "发布食谱" : items.length > 0 ? `发布 ${items.length} 项` : "发布"}
+                {editing
+                  ? "保存修改"
+                  : mode === "recipe"
+                    ? "发布食谱"
+                    : items.length > 0
+                      ? `发布 ${items.length} 项`
+                      : "发布"}
               </button>
               {(mode === "album" ? items.length > 0 : steps.length > 0) && (
                 <button type="button" onClick={reset} className="text-base text-muted transition hover:text-foreground">
@@ -928,14 +1056,24 @@ export function PublishApp() {
                         </button>
                       </div>
                     ) : (
-                      <button
-                        type="button"
-                        onClick={() => setManageConfirm(p.slug)}
-                        disabled={manageBusy !== null}
-                        className="min-h-9 shrink-0 rounded-full border border-border px-3 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
-                      >
-                        删除
-                      </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void startEdit(p)}
+                          disabled={manageBusy !== null || editLoading !== null || running}
+                          className="min-h-9 shrink-0 rounded-full border border-border px-3 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                        >
+                          {editLoading === p.slug ? "读取中…" : "编辑"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setManageConfirm(p.slug)}
+                          disabled={manageBusy !== null || editLoading !== null}
+                          className="min-h-9 shrink-0 rounded-full border border-border px-3 text-xs text-muted transition hover:border-accent hover:text-accent disabled:opacity-40"
+                        >
+                          删除
+                        </button>
+                      </div>
                     )}
                   </li>
                 ))}

@@ -95,6 +95,73 @@ export async function readTakenTime(file: File): Promise<Date | null> {
   return null;
 }
 
+/** 在二进制里找一个 4 字节标记，返回标记之后的位置（找不到返回 -1）。 */
+function findSignature(bytes: Uint8Array, sig: number[]): number {
+  outer: for (let i = 0; i <= bytes.length - sig.length; i++) {
+    for (let j = 0; j < sig.length; j++) {
+      if (bytes[i + j] !== sig[j]) continue outer;
+    }
+    return i + sig.length;
+  }
+  return -1;
+}
+
+// 1904-01-01（MP4/MOV 容器的时间纪元）到 1970-01-01 的秒数
+const MAC_EPOCH_OFFSET = 2082844800;
+
+/**
+ * 读一段视频的拍摄时间：解析 MP4/MOV 容器的 mvhd 创建时间；
+ * 读不到（或被转发工具抹掉）就退回文件的修改时间。
+ */
+export async function readVideoTakenTime(file: File): Promise<Date | null> {
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 8 * 1024 * 1024).arrayBuffer());
+    const p = findSignature(bytes, [0x6d, 0x76, 0x68, 0x64]); // "mvhd"
+    if (p >= 0 && p + 12 <= bytes.length) {
+      const dv = new DataView(bytes.buffer, bytes.byteOffset + p, bytes.byteLength - p);
+      const version = dv.getUint8(0);
+      const ts = version === 1 ? Number(dv.getBigUint64(4)) : dv.getUint32(4);
+      const unix = ts - MAC_EPOCH_OFFSET;
+      // 合理范围：2000 年之后、不超过明天（防时区错乱给出未来时间）
+      if (unix > 946684800 && unix < Date.now() / 1000 + 86400) {
+        return new Date(unix * 1000);
+      }
+    }
+    const mod = new Date(file.lastModified);
+    return Number.isNaN(mod.getTime()) ? null : mod;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 读一段视频的拍摄坐标：iPhone 等设备把 GPS 写在 udta 的 ©xyz 原子里
+ * （ISO6709 文本，例如 +31.2304+121.4737/）。安卓大多不写，读不到就当没有。
+ */
+export async function readVideoGeo(file: Blob): Promise<PhotoGeo | null> {
+  try {
+    const bytes = new Uint8Array(await file.slice(0, 16 * 1024 * 1024).arrayBuffer());
+    const p = findSignature(bytes, [0xa9, 0x78, 0x79, 0x7a]); // "©xyz"
+    if (p < 0) return null;
+    let text = "";
+    for (let i = p + 4; i < Math.min(p + 120, bytes.length); i++) {
+      const c = bytes[i];
+      if (c === 0) break;
+      text += String.fromCharCode(c);
+    }
+    const m = text.match(/([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)/);
+    if (!m) return null;
+    const latitude = Number(m[1]);
+    const longitude = Number(m[2]);
+    if (Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) {
+      return { latitude, longitude };
+    }
+  } catch {
+    // 没有 GPS 元数据当没有
+  }
+  return null;
+}
+
 /** 坐标 → 地名。多个服务依次尝试，全都失败返回 null（调用方让用户手动填）。 */
 export async function reverseGeocode(geo: PhotoGeo): Promise<string | null> {
   const { latitude, longitude } = geo;

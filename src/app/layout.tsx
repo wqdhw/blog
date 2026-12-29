@@ -26,11 +26,14 @@ export const viewport: Viewport = {
   ],
 };
 
-/** 在页面绘制前恢复用户选的风格并设置深色 class，避免闪烁。 */
+/** 在页面绘制前恢复用户选的风格并设置深色 class，避免闪烁。默认使用「灵感手账」风格。 */
 const BOOT_STYLE = `try{
   var t=localStorage.getItem("blog-style");
-  if(t==="zine"){document.documentElement.dataset.theme="zine"}
-  else{document.documentElement.classList.toggle("dark",matchMedia("(prefers-color-scheme: dark)").matches)}
+  if(t==="magazine"){
+    document.documentElement.classList.toggle("dark",matchMedia("(prefers-color-scheme: dark)").matches)
+  }else{
+    document.documentElement.dataset.theme="zine"
+  }
 }catch(e){}`;
 
 /** 页头由每个页面自己放（首页要叠在封面图上），页脚统一放在这里。 */

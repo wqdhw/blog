@@ -12,7 +12,13 @@
  *   3. 更新版本戳（posts/version），网站内容层据此重新加载
  *   4. revalidatePath 让静态页立即刷新；返回文章网址
  *
- * 另有两个不带内容的模式：verify（只校验密码）、delete（按 slug 删除文章）。
+ * 另有这些模式（都不带内容或只带 slug）：
+ *   verify   只校验密码
+ *   get      读取一篇文章的完整 JSON（编辑表单回填用）
+ *   update   编辑一篇已发布的文章（改元数据/增删媒体；已有媒体用 url 引用不重传）
+ *   rebuild  按文件扩展名重新推导媒体类型（修复旧版本数据）
+ *   list     列出所有已发布文章的简要信息
+ *   delete   按 slug 删除文章和全部媒体
  *
  * 整个流程不经过 GitHub。
  */
@@ -32,8 +38,8 @@ const json = (data: Record<string, unknown>, status: number) =>
 const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
 
 type IncomingFile = { name?: unknown; data?: unknown; chunks?: unknown };
-type IncomingMedia = { kind?: unknown; file?: unknown; caption?: unknown; poster?: unknown };
-type IncomingStep = { text?: unknown; photo?: unknown };
+type IncomingMedia = { kind?: unknown; file?: unknown; url?: unknown; poster?: unknown; posterUrl?: unknown; caption?: unknown };
+type IncomingStep = { text?: unknown; photo?: unknown; photoUrl?: unknown };
 
 type Payload = {
   password?: unknown;
@@ -51,6 +57,8 @@ type Payload = {
   delete?: unknown;
   list?: unknown;
   rebuild?: unknown;
+  get?: unknown;
+  update?: unknown;
   slug?: unknown;
 };
 
@@ -70,6 +78,197 @@ function decodeBase64(data: string): Uint8Array<ArrayBuffer> {
 
 const asString = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+// =====================================================================
+// 发布 / 编辑共用的解析、写入和组装逻辑
+// =====================================================================
+
+type ParsedContent = {
+  title: string;
+  date: Date;
+  tags: string[];
+  summary: string | null;
+  kind: "album" | "recipe";
+  location: { text?: unknown; detail?: unknown; overview?: unknown } | null;
+  incomingFiles: IncomingFile[];
+  incomingMedia: IncomingMedia[];
+  incomingSteps: IncomingStep[];
+};
+
+/** 校验发布/编辑共用的内容字段；出错返回可直接回给客户端的响应。 */
+function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok: false; error: string; status: number } {
+  const title = asString(body.title);
+  if (!title) return { ok: false, error: "缺少标题", status: 400 };
+  const dateStr = asString(body.date);
+  const date = dateStr && !Number.isNaN(new Date(dateStr).getTime()) ? new Date(dateStr) : new Date();
+  const tags = Array.isArray(body.tags)
+    ? (body.tags as unknown[]).filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim())
+    : [];
+  const summary = asString(body.summary);
+  const kind = body.kind === "recipe" ? "recipe" : "album";
+  const location =
+    body.location != null && typeof body.location === "object"
+      ? (body.location as { text?: unknown; detail?: unknown; overview?: unknown })
+      : null;
+
+  const incomingFiles = Array.isArray(body.files) ? (body.files as IncomingFile[]) : [];
+  if (incomingFiles.length > 200) return { ok: false, error: "一次最多 200 个文件", status: 400 };
+  for (const f of incomingFiles) {
+    if (typeof f?.name !== "string") return { ok: false, error: "文件数据格式不对", status: 400 };
+    if (!/^[^/\\]+\.[A-Za-z0-9]+$/.test(f.name) || f.name.includes("..")) return { ok: false, error: `文件名不对：${f.name.slice(0, 40)}`, status: 400 };
+    const hasData = typeof f.data === "string";
+    const hasChunks = typeof f.chunks === "number" && f.chunks > 0;
+    if (!hasData && !hasChunks) return { ok: false, error: `「${f.name}」缺少文件数据`, status: 400 };
+    if (hasChunks && (f.chunks as number) > 80) return { ok: false, error: `「${f.name}」分块太多`, status: 400 };
+    if (hasData) {
+      const dataStr = f.data as string;
+      if (Math.ceil((dataStr.length * 3) / 4) > 95 * 1024 * 1024) return { ok: false, error: `${f.name} 超过 95 MB，对象存储放不下`, status: 400 };
+    }
+  }
+
+  return {
+    ok: true,
+    parsed: {
+      title,
+      date,
+      tags,
+      summary,
+      kind,
+      location,
+      incomingFiles,
+      incomingMedia: Array.isArray(body.media) ? (body.media as IncomingMedia[]) : [],
+      incomingSteps: Array.isArray(body.steps) ? (body.steps as IncomingStep[]) : [],
+    },
+  };
+}
+
+/** 把新上传的文件写进对象存储（media/<slug>/），返回 文件名 → 公开地址。出错抛异常。 */
+async function writeIncomingFiles(incomingFiles: IncomingFile[], slug: string, uploadId: string): Promise<Map<string, string>> {
+  const urls = new Map<string, string>();
+  for (const f of incomingFiles) {
+    const name = f.name as string;
+    let bytes: Uint8Array<ArrayBuffer>;
+    let chunkUrls: string[] = [];
+    if (typeof f.data === "string") {
+      bytes = decodeBase64(f.data);
+    } else {
+      // 从对象存储取回分块并拼装
+      const prefix = `chunks/${uploadId}/${name}.`;
+      const { blobs } = await list({ prefix, limit: 80, token: blobToken() });
+      const sorted = blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
+      if (sorted.length < (f.chunks as number)) throw new Error(`分块不齐（${sorted.length}/${f.chunks}）`);
+      chunkUrls = sorted.map((b) => b.url);
+      const buffers: Uint8Array<ArrayBuffer>[] = [];
+      for (const b of sorted) {
+        const res = await fetch(b.url);
+        if (!res.ok) throw new Error(`读取分块失败：HTTP ${res.status}`);
+        buffers.push(new Uint8Array(await res.arrayBuffer()));
+      }
+      const total = buffers.reduce((n, b) => n + b.length, 0);
+      bytes = new Uint8Array(new ArrayBuffer(total));
+      let offset = 0;
+      for (const b of buffers) {
+        bytes.set(b, offset);
+        offset += b.length;
+      }
+    }
+    const blob = await put(`media/${slug}/${name}`, new Blob([bytes]), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true });
+    urls.set(name, blob.url);
+    // 清理已拼装的分块
+    if (chunkUrls.length > 0) await del(chunkUrls, { token: blobToken() }).catch(() => undefined);
+  }
+  return urls;
+}
+
+/** 组装媒体 JSON。新文件按 urls 里的地址；编辑时也可以直接引用已有地址（url/posterUrl）。 */
+function buildMediaJson(incomingMedia: IncomingMedia[], urls: Map<string, string>) {
+  return incomingMedia
+    .map((m) => {
+      const caption = asString(m.caption);
+      const keepUrl = asString(m.url);
+      if (keepUrl) {
+        if (m.kind === "video") {
+          const posterUrl = asString(m.posterUrl);
+          return { kind: "video", caption, src: posterUrl, videoSrc: keepUrl, thumb: posterUrl, small: posterUrl, blur: null, width: null, height: null };
+        }
+        return { kind: "image", caption, src: keepUrl, videoSrc: null, thumb: keepUrl, small: keepUrl, blur: null, original: keepUrl, width: null, height: null };
+      }
+      const file = asString(m.file);
+      // 扩展名兜底：即使客户端漏标类型，也不会把视频文件当成图片
+      const kind = m.kind === "video" || (file && /\.(mp4|mov|webm|m4v)$/i.test(file)) ? "video" : "image";
+      if (kind === "video") {
+        const poster = file ? asString(m.poster) : null;
+        const posterUrl = poster ? (urls.get(poster) ?? null) : null;
+        return {
+          kind,
+          caption,
+          src: posterUrl,
+          videoSrc: file ? (urls.get(file) ?? null) : null,
+          thumb: posterUrl,
+          small: posterUrl,
+          blur: null,
+          width: null,
+          height: null,
+        };
+      }
+      const src = file ? (urls.get(file) ?? null) : null;
+      const display = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-display.$1")) ?? src) : null;
+      const thumb = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-thumb.$1")) ?? src) : null;
+      const small = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-small.$1")) ?? src) : null;
+      const original = src;
+      return { kind, caption, src: display, videoSrc: null, thumb, small, blur: null, original, width: null, height: null };
+    })
+    .filter((entry) => entry.src !== null || entry.videoSrc !== null);
+}
+
+function buildStepsJson(incomingSteps: IncomingStep[], urls: Map<string, string>) {
+  return incomingSteps.map((s, i) => {
+    const text = asString(s.text) ?? `第 ${i + 1} 步`;
+    const keepPhoto = asString(s.photoUrl);
+    const photoFile = asString(s.photo);
+    const photoUrl = keepPhoto ?? (photoFile ? (urls.get(photoFile) ?? null) : null);
+    return { text, photo: photoUrl ? { src: photoUrl, thumb: photoUrl, small: photoUrl, blur: null, width: null, height: null } : null };
+  });
+}
+
+function buildLocationJson(location: ParsedContent["location"]) {
+  return location && asString(location.text)
+    ? {
+        text: asString(location.text),
+        detail: location.detail !== false,
+        overview: location.overview === true,
+      }
+    : null;
+}
+
+/** 收集 JSON 里引用到的所有地址（完整 URL 和 pathname 都记下），清理孤儿文件用。 */
+function collectReferenced(value: unknown, into: Set<string> = new Set()): Set<string> {
+  if (typeof value === "string") {
+    into.add(value);
+    try {
+      into.add(new URL(value).pathname);
+    } catch {
+      // 不是完整 URL（相对路径等）只记本体
+    }
+  } else if (Array.isArray(value)) {
+    for (const v of value) collectReferenced(v, into);
+  } else if (value && typeof value === "object") {
+    for (const v of Object.values(value)) collectReferenced(v, into);
+  }
+  return into;
+}
+
+/** 编辑后清理 media/<slug>/ 下不再被引用的孤儿文件（删掉的照片/视频）。 */
+async function cleanupOrphans(slug: string, referenced: Set<string>): Promise<number> {
+  const { blobs } = await list({ prefix: `media/${slug}/`, limit: 1000, token: blobToken() });
+  const orphans = blobs.filter((b) => !referenced.has(b.pathname) && !referenced.has(b.url)).map((b) => b.pathname);
+  if (orphans.length > 0) await del(orphans, { token: blobToken() }).catch(() => undefined);
+  return orphans.length;
+}
+
+async function bumpVersion() {
+  await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+}
+
 export async function POST(req: Request) {
   let body: Payload;
   try {
@@ -83,6 +282,24 @@ export async function POST(req: Request) {
 
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     return json({ error: "服务器还没配置对象存储（需要在项目里创建一个 Blob 存储并重新部署）" }, 500);
+  }
+
+  const slugFromBody = asString(body.slug);
+
+  // ---- 读取模式：返回一篇文章的完整 JSON（编辑表单回填用） ----
+  if (body.get === true) {
+    if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
+    try {
+      const found = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
+      if (found.blobs.length === 0) return json({ error: "没有找到这篇文章" }, 404);
+      const res = await fetch(found.blobs[0].url, { cache: "no-store" });
+      const post = await res.json().catch(() => null);
+      if (!post) return json({ error: "文章数据不对" }, 400);
+      return json({ post }, 200);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `读取失败：${message.slice(0, 160)}` }, 500);
+    }
   }
 
   // ---- 列表模式：返回对象存储里所有已发布文章的简要信息（管理界面用） ----
@@ -114,12 +331,28 @@ export async function POST(req: Request) {
     }
   }
 
+  // ---- 删除模式：按 slug 删掉对象存储里的文章 JSON 和全部媒体，再刷新页面 ----
+  if (body.delete === true) {
+    if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
+    try {
+      const post = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
+      if (post.blobs.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      const media = await list({ prefix: `media/${slugFromBody}/`, limit: 1000, token: blobToken() });
+      await del([`posts/${slugFromBody}.json`, ...media.blobs.map((b) => b.pathname)], { token: blobToken() });
+      await bumpVersion();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `删除失败：${message.slice(0, 160)}` }, 500);
+    }
+    revalidatePath("/", "layout");
+    return json({ deleted: slugFromBody }, 200);
+  }
+
   // ---- 修复模式：按文件扩展名重新推导媒体类型（修复旧版本把视频当图片发布的文章） ----
   if (body.rebuild === true) {
-    const slug = asString(body.slug);
-    if (!slug || slug.includes("/") || slug.includes("..")) return json({ error: "slug 不对" }, 400);
+    if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const found = await list({ prefix: `posts/${slug}.json`, limit: 1, token: blobToken() });
+      const found = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
       if (found.blobs.length === 0) return json({ error: "没有找到这篇文章" }, 404);
       const res = await fetch(found.blobs[0].url, { cache: "no-store" });
       const post = (await res.json().catch(() => null)) as { media?: Record<string, unknown>[] } | null;
@@ -150,72 +383,71 @@ export async function POST(req: Request) {
           height: null,
         };
       });
-      if (changed === 0) return json({ rebuilt: slug, changed: 0 }, 200);
-      await put(`posts/${slug}.json`, JSON.stringify({ ...post, slug }), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
-      await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+      if (changed === 0) return json({ rebuilt: slugFromBody, changed: 0 }, 200);
+      await put(`posts/${slugFromBody}.json`, JSON.stringify({ ...post, slug: slugFromBody }), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+      await bumpVersion();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return json({ error: `修复失败：${message.slice(0, 160)}` }, 500);
     }
     revalidatePath("/", "layout");
-    return json({ rebuilt: slug, changed: 1 }, 200);
+    return json({ rebuilt: slugFromBody, changed: 1 }, 200);
   }
 
-  // ---- 删除模式：按 slug 删掉对象存储里的文章 JSON 和全部媒体，再刷新页面 ----
-  if (body.delete === true) {
-    const slug = asString(body.slug);
-    if (!slug || slug.includes("/") || slug.includes("..")) return json({ error: "slug 不对" }, 400);
+  // ---- 编辑模式：改元数据 / 增删媒体。已有媒体用 url 引用不重传，删掉的媒体清理掉 ----
+  if (body.update === true) {
+    if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
+    const parsed = parseContent(body);
+    if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+    const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
+    if (parsed.parsed.incomingFiles.length > 0 && (!uploadId || uploadId.includes("/") || uploadId.includes(".."))) {
+      return json({ error: "uploadId 不对" }, 400);
+    }
     try {
-      const post = await list({ prefix: `posts/${slug}.json`, limit: 1, token: blobToken() });
-      if (post.blobs.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
-      const media = await list({ prefix: `media/${slug}/`, limit: 1000, token: blobToken() });
-      await del([`posts/${slug}.json`, ...media.blobs.map((b) => b.pathname)], { token: blobToken() });
-      await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+      const found = await list({ prefix: `posts/${slugFromBody}.json`, limit: 1, token: blobToken() });
+      if (found.blobs.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      return json({ error: `删除失败：${message.slice(0, 160)}` }, 500);
+      return json({ error: `读取原文章失败：${message.slice(0, 160)}` }, 500);
     }
+    let urls: Map<string, string>;
+    try {
+      urls = await writeIncomingFiles(parsed.parsed.incomingFiles, slugFromBody, uploadId);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `文件上传失败：${message.slice(0, 160)}` }, 500);
+    }
+    const postJson = {
+      slug: slugFromBody,
+      title: parsed.parsed.title,
+      date: parsed.parsed.date.toISOString(),
+      tags: parsed.parsed.tags,
+      summary: parsed.parsed.summary ?? null,
+      kind: parsed.parsed.kind,
+      location: buildLocationJson(parsed.parsed.location),
+      media: parsed.parsed.kind === "recipe" ? [] : buildMediaJson(parsed.parsed.incomingMedia, urls),
+      steps: parsed.parsed.kind === "recipe" ? buildStepsJson(parsed.parsed.incomingSteps, urls) : [],
+    };
+    try {
+      await put(`posts/${slugFromBody}.json`, JSON.stringify(postJson), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+      await bumpVersion();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `文章写入失败：${message.slice(0, 160)}` }, 500);
+    }
+    await cleanupOrphans(slugFromBody, collectReferenced(postJson)).catch(() => 0);
     revalidatePath("/", "layout");
-    return json({ deleted: slug }, 200);
+    return json({ slug: slugFromBody }, 200);
   }
 
-  // ---- 1) 解析并校验内容 ----
-  const title = asString(body.title);
-  if (!title) return json({ error: "缺少标题" }, 400);
-  const dateStr = asString(body.date);
-  const date = dateStr && !Number.isNaN(new Date(dateStr).getTime()) ? new Date(dateStr) : new Date();
-  const tags = Array.isArray(body.tags)
-    ? (body.tags as unknown[]).filter((t): t is string => typeof t === "string" && t.trim().length > 0).map((t) => t.trim())
-    : [];
-  const summary = asString(body.summary);
-  const kind = body.kind === "recipe" ? "recipe" : "album";
-  const location =
-    body.location != null && typeof body.location === "object"
-      ? (body.location as { text?: unknown; detail?: unknown; overview?: unknown })
-      : null;
+  // ---- 发布新文章 ----
+  const parsed = parseContent(body);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
   if (!uploadId || uploadId.includes("/") || uploadId.includes("..")) return json({ error: "uploadId 不对" }, 400);
 
-  const incomingFiles = Array.isArray(body.files) ? (body.files as IncomingFile[]) : [];
-  if (incomingFiles.length > 200) return json({ error: "一次最多 200 个文件" }, 400);
-  for (const f of incomingFiles) {
-    if (typeof f?.name !== "string") return json({ error: "文件数据格式不对" }, 400);
-    if (!/^[^/\\]+\.[A-Za-z0-9]+$/.test(f.name) || f.name.includes("..")) return json({ error: `文件名不对：${f.name.slice(0, 40)}` }, 400);
-    const hasData = typeof f.data === "string";
-    const hasChunks = typeof f.chunks === "number" && f.chunks > 0;
-    if (!hasData && !hasChunks) return json({ error: `「${f.name}」缺少文件数据` }, 400);
-    if (hasChunks && (f.chunks as number) > 80) return json({ error: `「${f.name}」分块太多` }, 400);
-    if (hasData) {
-      const dataStr = f.data as string;
-      if (Math.ceil((dataStr.length * 3) / 4) > 95 * 1024 * 1024) return json({ error: `${f.name} 超过 95 MB，对象存储放不下` }, 400);
-    }
-  }
-
-  const incomingMedia = Array.isArray(body.media) ? (body.media as IncomingMedia[]) : [];
-  const incomingSteps = Array.isArray(body.steps) ? (body.steps as IncomingStep[]) : [];
-
   // ---- 2) 挑一个没被占用的网址（文件存到 media/<slug>/ 下） ----
-  const base = slugify(title) || fallbackSlug();
+  const base = slugify(parsed.parsed.title) || fallbackSlug();
   let slug = base;
   try {
     const { blobs } = await list({ prefix: "posts/", limit: 1000, token: blobToken() });
@@ -226,105 +458,29 @@ export async function POST(req: Request) {
   }
 
   // ---- 3) 写文件进对象存储，收集地址 ----
-  const urls = new Map<string, string>();
+  let urls: Map<string, string>;
   try {
-    for (const f of incomingFiles) {
-      const name = f.name as string;
-      let bytes: Uint8Array<ArrayBuffer>;
-      let chunkUrls: string[] = [];
-      if (typeof f.data === "string") {
-        bytes = decodeBase64(f.data);
-      } else {
-        // 从对象存储取回分块并拼装
-        const prefix = `chunks/${uploadId}/${name}.`;
-        const { blobs } = await list({ prefix, limit: 80, token: blobToken() });
-        const sorted = blobs.sort((a, b) => (a.pathname < b.pathname ? -1 : 1));
-        if (sorted.length < (f.chunks as number)) throw new Error(`分块不齐（${sorted.length}/${f.chunks}）`);
-        chunkUrls = sorted.map((b) => b.url);
-        const buffers: Uint8Array<ArrayBuffer>[] = [];
-        for (const b of sorted) {
-          const res = await fetch(b.url);
-          if (!res.ok) throw new Error(`读取分块失败：HTTP ${res.status}`);
-          buffers.push(new Uint8Array(await res.arrayBuffer()));
-        }
-        const total = buffers.reduce((n, b) => n + b.length, 0);
-        bytes = new Uint8Array(new ArrayBuffer(total));
-        let offset = 0;
-        for (const b of buffers) {
-          bytes.set(b, offset);
-          offset += b.length;
-        }
-      }
-      const blob = await put(`media/${slug}/${name}`, new Blob([bytes]), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true });
-      urls.set(name, blob.url);
-      // 清理已拼装的分块
-      if (chunkUrls.length > 0) await del(chunkUrls, { token: blobToken() }).catch(() => undefined);
-    }
+    urls = await writeIncomingFiles(parsed.parsed.incomingFiles, slug, uploadId);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `文件上传失败：${message.slice(0, 160)}` }, 500);
   }
 
-  // ---- 3) 组装文章 JSON ----
-  const mediaJson = incomingMedia.map((m) => {
-    const file = asString(m.file);
-    // 扩展名兜底：即使客户端漏标类型，也不会把视频文件当成图片
-    const kind = m.kind === "video" || (file && /\.(mp4|mov|webm|m4v)$/i.test(file)) ? "video" : "image";
-    const caption = asString(m.caption);
-    if (kind === "video") {
-      const poster = file ? asString(m.poster) : null;
-      const posterUrl = poster ? (urls.get(poster) ?? null) : null;
-      return {
-        kind,
-        caption,
-        src: posterUrl,
-        videoSrc: file ? (urls.get(file) ?? null) : null,
-        thumb: posterUrl,
-        small: posterUrl,
-        blur: null,
-        width: null,
-        height: null,
-      };
-    }
-    const src = file ? (urls.get(file) ?? null) : null;
-    const display = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-display.$1")) ?? src) : null;
-    const thumb = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-thumb.$1")) ?? src) : null;
-    const small = file ? (urls.get(file.replace(/\.([A-Za-z0-9]+)$/, "-small.$1")) ?? src) : null;
-    const original = src;
-    return { kind, caption, src: display, videoSrc: null, thumb, small, blur: null, original, width: null, height: null };
-  });
-
-  const stepsJson = incomingSteps.map((s, i) => {
-    const text = asString(s.text) ?? `第 ${i + 1} 步`;
-    const photoFile = asString(s.photo);
-    const photoUrl = photoFile ? (urls.get(photoFile) ?? null) : null;
-    return { text, photo: photoUrl ? { src: photoUrl, thumb: photoUrl, small: photoUrl, blur: null, width: null, height: null } : null };
-  });
-
-  const locationJson =
-    location && asString(location.text)
-      ? {
-          text: asString(location.text),
-          detail: location.detail !== false,
-          overview: location.overview === true,
-        }
-      : null;
-
-  // ---- 5) 写文章 JSON + 版本戳，刷新页面 ----
+  // ---- 4) 组装文章 JSON + 版本戳，刷新页面 ----
   const postJson = {
     slug,
-    title,
-    date: date.toISOString(),
-    tags,
-    summary: summary ?? null,
-    kind,
-    location: locationJson,
-    media: kind === "recipe" ? [] : mediaJson,
-    steps: kind === "recipe" ? stepsJson : [],
+    title: parsed.parsed.title,
+    date: parsed.parsed.date.toISOString(),
+    tags: parsed.parsed.tags,
+    summary: parsed.parsed.summary ?? null,
+    kind: parsed.parsed.kind,
+    location: buildLocationJson(parsed.parsed.location),
+    media: parsed.parsed.kind === "recipe" ? [] : buildMediaJson(parsed.parsed.incomingMedia, urls),
+    steps: parsed.parsed.kind === "recipe" ? buildStepsJson(parsed.parsed.incomingSteps, urls) : [],
   };
   try {
     await put(`posts/${slug}.json`, JSON.stringify(postJson), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
-    await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+    await bumpVersion();
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `文章写入失败：${message.slice(0, 160)}` }, 500);

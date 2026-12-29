@@ -21,6 +21,12 @@ export type RelayResult = { slug: string };
  * （平台对单请求约 4.5 MB 的限制决定了不能把大文件塞进一个请求。）
  */
 export const INLINE_MAX = 1.8 * 1024 * 1024;
+/**
+ * 最终提交请求里所有内联文件（base64 后）的总预算。
+ * 平台对单个请求约 4.5 MB 的硬限制：每张小图不超 INLINE_MAX 也得管总量，
+ * 否则一次发七八张小照片就会 413。超出预算的文件自动改走分块上传。
+ */
+export const INLINE_BUDGET = 2.5 * 1024 * 1024;
 const CHUNK_SIZE = 3 * 1024 * 1024;
 
 /** Uint8Array → base64（浏览器环境）。 */
@@ -35,14 +41,25 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 export async function publishViaRelay(
   payload: {
+    /** 更新模式：slug 指向要修改的文章；不传就是发布新文章 */
+    update?: boolean;
+    slug?: string;
     title: string;
     date: string;
     tags: string[];
     summary: string;
     kind: "album" | "recipe";
     location?: { text: string; detail: boolean; overview: boolean } | null;
-    media?: { kind: "image" | "video"; file: string; poster?: string | null; caption?: string | null }[];
-    steps?: { text: string; photo?: string | null }[];
+    media?: {
+      kind: "image" | "video";
+      file?: string;
+      /** 编辑模式：引用已在服务器上的媒体地址，不再重传 */
+      url?: string;
+      poster?: string | null;
+      posterUrl?: string | null;
+      caption?: string | null;
+    }[];
+    steps?: { text: string; photo?: string | null; photoUrl?: string | null }[];
     indexMd: string;
     files: RelayUploadedFile[];
     uploadId?: string;
@@ -67,6 +84,37 @@ export async function publishViaRelay(
     throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
   }
   return { slug: data.slug };
+}
+
+/** 服务器上一篇已发布文章的完整内容（编辑时读回表单用）。 */
+export type RemotePost = {
+  slug: string;
+  title: string;
+  date: string;
+  tags: string[];
+  summary: string | null;
+  kind: "album" | "recipe";
+  location: { text: string; detail: boolean; overview: boolean } | null;
+  media: {
+    kind: "image" | "video";
+    caption?: string | null;
+    src?: string | null;
+    videoSrc?: string | null;
+    thumb?: string | null;
+  }[];
+  steps: { text: string; photo: { src: string } | null }[];
+};
+
+/** 读一篇已发布文章的完整内容（编辑模式用）。 */
+export async function fetchPublishedPost(password: string, slug: string): Promise<RemotePost> {
+  const res = await fetch("/api/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ password, get: true, slug }),
+  });
+  const data = (await res.json().catch(() => null)) as { error?: string; post?: RemotePost } | null;
+  if (!res.ok || !data?.post) throw new Error(data?.error ?? `发布接口返回 ${res.status}`);
+  return data.post;
 }
 
 /** 检查发布密码是否和服务器上的一致（不发布任何内容）。 */

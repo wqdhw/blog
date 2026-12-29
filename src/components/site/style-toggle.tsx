@@ -4,10 +4,11 @@ import { useSyncExternalStore } from "react";
 import { cn } from "@/lib/cn";
 
 /**
- * 页面风格切换：杂志风（默认，衬线标题 + 珊瑚红）和灵感手账风
- * （参考喜茶官网：纸白底、手写体标题、拍立得照片）。
+ * 页面风格切换：杂志风（衬线标题 + 珊瑚红）和灵感手账风
+ * （参考喜茶官网版式：纸白底、手写体标题、拍立得照片）。
  * 选择存在这台设备的浏览器里（localStorage），刷新后保持。
  * 真实值在 <html data-theme> 上，layout 的内联脚本在绘制前恢复，无闪烁。
+ * 默认风格是手账风；明确存过「magazine」的设备保持杂志风。
  */
 type StyleName = "magazine" | "zine";
 
@@ -30,10 +31,16 @@ function getSnapshot(): StyleName {
   return document.documentElement.dataset.theme === "zine" ? "zine" : "magazine";
 }
 
-const getServerSnapshot = (): StyleName => "magazine";
+// 服务端渲染按默认风格（手账风）出，客户端真实值水合后纠正
+const getServerSnapshot = (): StyleName => "zine";
+
+/** 当前风格（其他组件也需要按风格调整时用，例如页头压在封面上的文字颜色）。 */
+export function useBlogStyle(): StyleName {
+  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+}
 
 export function StyleToggle({ className }: { className?: string }) {
-  const style = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const style = useBlogStyle();
 
   function toggle() {
     const next: StyleName = getSnapshot() === "zine" ? "magazine" : "zine";

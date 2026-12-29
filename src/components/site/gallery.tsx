@@ -13,17 +13,20 @@ import { NasPlaceholder, NoPoster, Thumb } from "./pic";
 export function Gallery({ items, sizes }: { items: MediaItem[]; sizes?: string }) {
   const [index, setIndex] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
+  const [videoFailed, setVideoFailed] = useState(false);
   const touch = useRef<{ x: number; y: number } | null>(null);
 
   // 换图时顺带清掉“加载失败”状态
   const show = useCallback((next: number | null) => {
     setFailed(false);
+    setVideoFailed(false);
     setIndex(next);
   }, []);
   const close = useCallback(() => setIndex(null), []);
   const step = useCallback(
     (delta: number) => {
       setFailed(false);
+      setVideoFailed(false);
       setIndex((i) => (i === null ? i : (i + delta + items.length) % items.length));
     },
     [items.length],
@@ -136,15 +139,32 @@ export function Gallery({ items, sizes }: { items: MediaItem[]; sizes?: string }
           >
             {current.kind === "video" ? (
               videoUrl ? (
-                <video
-                  key={videoUrl}
-                  src={videoUrl}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  poster={current.src || undefined}
-                  className="max-h-full w-full max-w-6xl rounded-lg"
-                />
+                videoFailed ? (
+                  <div className="max-w-2xl rounded-2xl bg-white/10 p-8 text-center text-white">
+                    <p className="text-lg font-medium">这个视频在当前浏览器里播放不了</p>
+                    <p className="mt-2 text-sm leading-relaxed text-white/60">
+                      常见原因是 iPhone「高效」格式（HEVC 编码），很多浏览器解不开。
+                      把手机相机格式改成「兼容性最佳」后重新发布即可。
+                    </p>
+                    <a
+                      href={videoUrl}
+                      className="mt-5 inline-flex h-11 items-center rounded-full bg-white/15 px-5 text-sm underline underline-offset-4"
+                    >
+                      下载视频观看
+                    </a>
+                  </div>
+                ) : (
+                  <video
+                    key={videoUrl}
+                    src={videoUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    poster={current.src || undefined}
+                    onError={() => setVideoFailed(true)}
+                    className="max-h-full w-full max-w-6xl rounded-lg"
+                  />
+                )
               ) : (
                 <NasPlaceholder className="aspect-video w-full max-w-5xl rounded-2xl" />
               )
