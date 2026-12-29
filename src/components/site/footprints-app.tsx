@@ -10,28 +10,41 @@ const SOUTH_SEA = "南海诸岛";
 const TOTAL = CHINA_PROVINCES.filter((p) => p.name !== SOUTH_SEA).length;
 
 /**
- * 足迹地图：点亮状态由发布内容的省市地址自动算出，不需要手动编辑。
- * 点省份下钻：看这个省里点亮到哪些市、有哪些照片和视频；再点市可以继续过滤。
+ * 足迹：国内地图（省份点亮，点省份下钻到市）+ 海外国家区块。
+ * 点亮状态由发布内容的地址自动算出，不需要手动编辑。
  */
 export function FootprintsApp({ items }: { items: PostListItem[] }) {
-  const [province, setProvince] = useState<string | null>(null);
-  const [city, setCity] = useState<string | null>(null);
+  const [selectedProvince, setProvince] = useState<string | null>(null);
+  const [selectedCity, setCity] = useState<string | null>(null);
+  const [selectedCountry, setCountry] = useState<string | null>(null);
+
+  const domestic = useMemo(() => items.filter((p) => p.locationScope !== "overseas"), [items]);
+  const overseas = useMemo(() => items.filter((p) => p.locationScope === "overseas"), [items]);
 
   const litProvinces = useMemo(
-    () => [...new Set(items.map((p) => p.locationProvince).filter((p): p is string => !!p))],
-    [items],
+    () => [...new Set(domestic.map((p) => p.locationProvince).filter((p): p is string => !!p))],
+    [domestic],
   );
   const citiesInProvince = useMemo(
     () =>
-      province
-        ? [...new Set(items.filter((p) => p.locationProvince === province && p.locationCity).map((p) => p.locationCity as string))]
+      selectedProvince
+        ? [...new Set(domestic.filter((p) => p.locationProvince === selectedProvince && p.locationCity).map((p) => p.locationCity as string))]
         : [],
-    [items, province],
+    [domestic, selectedProvince],
   );
 
-  const filtered = useMemo(
-    () => (province ? items.filter((p) => p.locationProvince === province && (!city || p.locationCity === city)) : []),
-    [items, province, city],
+  const overseasCountries = useMemo(() => [...new Set(overseas.map((p) => p.locationCountry).filter((c): c is string => !!c))], [overseas]);
+
+  const domesticFiltered = useMemo(
+    () =>
+      selectedProvince
+        ? domestic.filter((p) => p.locationProvince === selectedProvince && (!selectedCity || p.locationCity === selectedCity))
+        : [],
+    [domestic, selectedProvince, selectedCity],
+  );
+  const overseasFiltered = useMemo(
+    () => (selectedCountry ? overseas.filter((p) => p.locationCountry === selectedCountry) : []),
+    [overseas, selectedCountry],
   );
 
   return (
@@ -39,19 +52,31 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
       {/* 统计 */}
       <div className="text-center">
         <p className="text-sm text-muted">
-          已点亮 <span className="font-serif text-2xl font-bold text-accent">{litProvinces.length}</span>
+          国内已点亮 <span className="font-serif text-2xl font-bold text-accent">{litProvinces.length}</span>
           <span className="text-faint"> / {TOTAL} 个省级行政区</span>
+          {overseasCountries.length > 0 && (
+            <>
+              <span className="mx-2 text-faint">·</span>
+              海外 <span className="font-serif text-2xl font-bold text-accent">{overseasCountries.length}</span>
+              <span className="text-faint"> 个国家</span>
+            </>
+          )}
         </p>
         <p className="mt-2 text-xs text-faint">足迹由发布照片和视频时选的地点自动点亮 · 点省份看这个省去过哪些市</p>
       </div>
 
-      {/* 地图 */}
+      {/* 国内地图 */}
       <div className="mt-8 rounded-3xl border border-border bg-card p-3 sm:p-6">
-        <svg viewBox={CHINA_VIEWBOX} role="group" aria-label="中国地图：亮色的省份是去过的地方，点省份下钻" className="mx-auto block h-auto w-full max-w-xl">
+        <svg
+          viewBox={CHINA_VIEWBOX}
+          role="group"
+          aria-label="中国地图：亮色的省份是去过的地方，点省份下钻"
+          className="mx-auto block h-auto w-full max-w-xl"
+        >
           {CHINA_PROVINCES.map((p) => {
             const isSea = p.name === SOUTH_SEA;
             const isLit = litProvinces.includes(p.name);
-            const isSelected = province === p.name;
+            const isSelected = selectedProvince === p.name;
             return (
               <path
                 key={p.adcode}
@@ -64,7 +89,7 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
                 strokeDasharray={isSea ? "18 12" : undefined}
                 strokeLinejoin="round"
                 className={cn("transition-[fill,opacity] duration-300", !isSea && isLit && "cursor-pointer hover:opacity-80")}
-                onClick={!isSea && isLit ? () => { setProvince(p.name); setCity(null); } : undefined}
+                onClick={!isSea && isLit ? () => { setProvince(p.name); setCity(null); setCountry(null); } : undefined}
               >
                 {!isSea && isLit && <title>{p.name} · 点开看去过的地方</title>}
               </path>
@@ -73,14 +98,37 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
         </svg>
       </div>
 
-      {/* 下钻面板 */}
-      {province && (
-        <section aria-label={`${province}的足迹`} className="mt-10">
+      {/* 国内：点亮的省份列表 / 下钻 */}
+      {!selectedProvince && litProvinces.length > 0 && (
+        <div className="mt-8">
+          <div className="flex flex-wrap justify-center gap-2">
+            {litProvinces.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => { setProvince(name); setCity(null); setCountry(null); }}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-sm text-accent transition hover:opacity-80"
+              >
+                <span aria-hidden="true" className="text-xs">●</span>
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 国内下钻：市级过滤 */}
+      {selectedProvince && (
+        <section aria-label={`${selectedProvince}的足迹`} className="mt-10">
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
-            <button type="button" onClick={() => { setProvince(null); setCity(null); }} className="text-sm text-muted transition hover:text-accent">
+            <button
+              type="button"
+              onClick={() => { setProvince(null); setCity(null); setCountry(null); }}
+              className="text-sm text-muted transition hover:text-accent"
+            >
               ‹ 返回全国
             </button>
-            <h2 className="font-serif text-2xl font-bold tracking-tight">{province}</h2>
+            <h2 className="font-serif text-2xl font-bold tracking-tight">{selectedProvince}</h2>
           </div>
 
           {citiesInProvince.length > 0 && (
@@ -88,10 +136,10 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
               <button
                 type="button"
                 onClick={() => setCity(null)}
-                aria-pressed={city === null}
+                aria-pressed={selectedCity === null}
                 className={cn(
                   "min-h-9 rounded-full border px-4 text-sm transition",
-                  city === null ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
+                  selectedCity === null ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
                 )}
               >
                 全部
@@ -100,11 +148,11 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
                 <button
                   key={name}
                   type="button"
-                  onClick={() => setCity(city === name ? null : name)}
-                  aria-pressed={city === name}
+                  onClick={() => setCity(name === selectedCity ? null : name)}
+                  aria-pressed={selectedCity === name}
                   className={cn(
                     "min-h-9 rounded-full border px-4 text-sm transition",
-                    city === name ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
+                    selectedCity === name ? "border-accent bg-accent-soft text-accent" : "border-border text-muted hover:border-foreground",
                   )}
                 >
                   {name}
@@ -114,40 +162,58 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
           )}
 
           <div className="mt-8">
-            {filtered.length > 0 ? (
-              <MediaGrid posts={filtered} />
+            {domesticFiltered.length > 0 ? (
+              <MediaGrid posts={domesticFiltered} />
             ) : (
               <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted">
-                {city ? `${city}还没有照片或视频` : `${province}还没有照片或视频`}
+                {selectedCity ? `${selectedCity}还没有照片或视频` : `${selectedProvince}还没有照片或视频`}
               </p>
             )}
           </div>
         </section>
       )}
 
-      {/* 全国视角：点亮的省份列表 */}
-      {!province && (
-        <div className="mt-8">
-          {litProvinces.length > 0 ? (
-            <div className="flex flex-wrap justify-center gap-2">
-              {litProvinces.map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => setProvince(name)}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-accent bg-accent-soft px-4 text-sm text-accent transition hover:opacity-80"
-                >
-                  <span aria-hidden="true" className="text-xs">●</span>
-                  {name}
+      {/* 海外国家区块 */}
+      {overseasCountries.length > 0 && selectedCountry === null && (
+        <section aria-label="海外足迹" className="mt-12">
+          <div className="text-center">
+            <div className="font-script text-xl text-accent">overseas</div>
+            <h2 className="font-serif text-2xl font-bold tracking-tight">海外</h2>
+          </div>
+          <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {overseasCountries.map((name) => (
+              <button
+                key={name}
+                type="button"
+                onClick={() => { setCountry(name); setCity(null); }}
+                className="inline-flex min-h-12 items-center gap-2 rounded-2xl border border-border bg-card px-5 text-base font-medium transition hover:border-accent hover:text-accent"
+              >
+                <span aria-hidden="true">🌏</span>
+                {name}
+                <span className="text-xs text-faint">{overseas.filter((p) => p.locationCountry === name).length} 篇</span>
+              </button>
+            ))}
+          </div>
+          {selectedCountry && (
+            <section aria-label={`${selectedCountry}的足迹`} className="mt-10">
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
+                <button type="button" onClick={() => setCountry(null)} className="text-sm text-muted transition hover:text-accent">
+                  ‹ 返回海外
                 </button>
-              ))}
-            </div>
-          ) : (
-            <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm leading-relaxed text-muted">
-              地图还是暗的——发布照片或视频时选了地点就会自动点亮。
-            </p>
+                <h2 className="font-serif text-2xl font-bold tracking-tight">{selectedCountry}</h2>
+              </div>
+              <div className="mt-8">
+                {overseasFiltered.length > 0 ? (
+                  <MediaGrid posts={overseasFiltered} />
+                ) : (
+                  <p className="rounded-3xl border border-dashed border-border px-6 py-10 text-center text-sm text-muted">
+                    {selectedCountry}还没有照片或视频
+                  </p>
+                )}
+              </div>
+            </section>
           )}
-        </div>
+        </section>
       )}
     </div>
   );
