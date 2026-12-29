@@ -10,7 +10,8 @@ export default async function FootprintsPage() {
   // 足迹由内容的省市地址自动点亮：把带地点的内容整理成索引传给地图
   const { posts } = await getContent();
   const items: PostListItem[] = posts
-    .filter((p) => p.locationProvince)
+    // 国内帖子有省，海外帖子只有国家：两类都要进地图索引
+    .filter((p) => p.locationProvince || p.locationCountry)
     .map((p) => ({
       slug: p.slug,
       title: p.title,
