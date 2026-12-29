@@ -75,17 +75,21 @@ async function redditCandidates(): Promise<Candidate[]> {
   });
 }
 
-/** 调 GLM Flash 把候选新闻写成一篇小专栏 */
-async function writeColumn(candidates: Candidate[]): Promise<{ title: string; body: string; summary: string } | null> {
+/** 调 GLM Flash 把候选新闻写成一篇小专栏；失败带原因回来方便排查 */
+async function writeColumn(
+  candidates: Candidate[],
+): Promise<{ ok: true; title: string; body: string; summary: string } | { ok: false; detail: string }> {
   const key = process.env.GLM_API_KEY ?? "";
-  if (!key) return null;
+  if (!key) return { ok: false, detail: "没配置 GLM_API_KEY" };
   const model = process.env.GLM_MODEL ?? "glm-4-flash";
   const list = candidates.map((c, i) => `${i + 1}. ${c.title}（来源: ${c.source}, 热度 ${c.score}）`).join("\n");
-  const res = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(50_000),
-    body: JSON.stringify({
+  let res: Response;
+  try {
+    res = await fetch("https://open.bigmodel.cn/api/paas/v4/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
+      signal: AbortSignal.timeout(50_000),
+      body: JSON.stringify({
       model,
       temperature: 0.8,
       messages: [
@@ -110,25 +114,34 @@ ${list}
 - 想要的语气示例（模仿这个，不要抄内容）：
   「想象一下那个画面：一百多人的航班，被一只猫按了暂停键。塔台、机长、乘务员，同一时间处理同一件事——一只不想待在箱子里的猫。我们很喜欢这种新闻：这个月有四个人刚从月球旁边飞回来，也有机场愿意为一只猫停十五分钟。」
 - 输出纯 JSON（不要代码块围栏）：{"title": "...", "summary": "一句话", "body": "markdown 正文，段落间空一行"}`,
-        },
-      ],
-    }),
-  });
-  if (!res.ok) return null;
+          },
+        ],
+        }),
+    });
+  } catch (err) {
+    return { ok: false, detail: `请求异常：${err instanceof Error ? err.message : String(err)}` };
+  }
+  if (!res.ok) {
+    const text = await res.text().catch(() => "");
+    return { ok: false, detail: `GLM 返回 ${res.status}：${text.slice(0, 220)}` };
+  }
   const data = (await res.json().catch(() => null)) as { choices?: { message?: { content?: string } }[] } | null;
   const content = data?.choices?.[0]?.message?.content ?? "";
   const match = content.match(/\{[\s\S]*\}/);
-  if (!match) return null;
+  if (!match) return { ok: false, detail: `响应里没有 JSON：${content.slice(0, 220)}` };
   try {
     const parsed = JSON.parse(match[0]) as { title?: unknown; body?: unknown; summary?: unknown };
-    if (typeof parsed.title !== "string" || typeof parsed.body !== "string" || !parsed.title.trim() || !parsed.body.trim()) return null;
+    if (typeof parsed.title !== "string" || typeof parsed.body !== "string" || !parsed.title.trim() || !parsed.body.trim()) {
+      return { ok: false, detail: `JSON 缺字段：${match[0].slice(0, 220)}` };
+    }
     return {
+      ok: true,
       title: parsed.title.trim().slice(0, 60),
       body: parsed.body,
       summary: typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 140) : "",
     };
-  } catch {
-    return null;
+  } catch (err) {
+    return { ok: false, detail: `JSON 解析失败：${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
@@ -148,8 +161,14 @@ async function run(): Promise<Record<string, unknown>> {
   const candidates = [...hn.slice(0, 8), ...reddit.slice(0, 8)];
   if (candidates.length < 3) return { error: `候选新闻抓取失败（只拿到 ${candidates.length} 条），稍后再试` };
 
-  const column = await writeColumn(candidates);
-  if (!column) return { error: "GLM 生成失败：检查 GLM_API_KEY 是否有效，稍后再试" };
+  let result = await writeColumn(candidates);
+  if (!result.ok) {
+    // 免费档偶发超时/限流：歇 3 秒再试一次
+    await new Promise((r) => setTimeout(r, 3000));
+    result = await writeColumn(candidates);
+  }
+  if (!result.ok) return { error: `GLM 生成失败：${result.detail}` };
+  const column = result;
 
   const post = {
     slug,
