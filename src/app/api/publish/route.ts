@@ -150,17 +150,17 @@ function parseContent(body: Payload): { ok: true; parsed: ParsedContent } | { ok
 async function writeIncomingFiles(incomingFiles: IncomingFile[], slug: string, uploadId: string): Promise<Map<string, string>> {
   const urls = new Map<string, string>();
 
-  // 直传模式：所有文件都只有名字（浏览器已经直接 PUT 进 uploads/<uploadId>/），
-  // 服务端做一次存储内复制挪到 media/<slug>/，再清掉临时文件
+  // 直传模式：文件已经在 uploads/<uploadId>/ 里（浏览器直接 PUT 进 OSS），
+  // 直接登记那里的公开地址——不复制、不搬家，删除时连 uploads 目录一起清
   if (incomingFiles.length > 0 && incomingFiles.every((f) => typeof f.data !== "string" && typeof f.chunks !== "number")) {
+    const uploaded = await storageList(`uploads/${uploadId}/`, 200);
+    const uploadedSet = new Set(uploaded.map((e) => decodedPath(e.pathname)));
     for (const f of incomingFiles) {
       const name = f.name as string;
-      const from = `uploads/${uploadId}/${name}`;
-      const to = `media/${slug}/${name}`;
-      await storageCopy(from, to);
-      urls.set(name, directPublicUrl(to) ?? to);
+      const path = `uploads/${uploadId}/${name}`;
+      if (!uploadedSet.has(path)) throw new Error(`「${name}」还没上传完成`);
+      urls.set(name, directPublicUrl(path) ?? path);
     }
-    await storageDel(incomingFiles.map((f) => `uploads/${uploadId}/${f.name as string}`));
     return urls;
   }
 
@@ -406,8 +406,14 @@ export async function POST(req: Request) {
       // 用列表定位实际存储路径（不同后端对非 ASCII 路径的编码处理不一致）
       const postEntry = await findPostEntry(slugFromBody);
       if (!postEntry) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      const post = await storageGetJson<{ uploadId?: unknown }>(postEntry.pathname);
       const media = await listMediaOf(slugFromBody);
-      await storageDel([postEntry.pathname, ...media.map((b) => b.pathname)]);
+      const extra: string[] = [];
+      if (post && typeof post.uploadId === "string" && post.uploadId) {
+        const uploads = await storageList(`uploads/${post.uploadId}/`, 1000);
+        extra = uploads.map((e) => e.pathname);
+      }
+      await storageDel([postEntry.pathname, ...media.map((b) => b.pathname), ...extra]);
       await bumpVersion();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -537,6 +543,7 @@ export async function POST(req: Request) {
   // ---- 4) 组装文章 JSON + 版本戳，刷新页面 ----
   const postJson = {
     slug,
+    uploadId,
     title: parsed.parsed.title,
     date: parsed.parsed.date.toISOString(),
     tags: parsed.parsed.tags,
