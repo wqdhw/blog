@@ -409,7 +409,13 @@ export function PublishApp() {
             summary: summary.trim(),
             kind: "album",
             location: location.trim() ? { text: location.trim(), detail: locDetail, overview: locOverview } : null,
-            media: media.map((m) => ({ kind: "image" as const, file: m.file, caption: m.caption })),
+            // 视频要标明类型并带上封面帧，否则服务器会把视频文件当成图片
+            media: media.map((m) => ({
+              kind: /\.(mp4|mov|webm|m4v)$/i.test(m.file) ? ("video" as const) : ("image" as const),
+              file: m.file,
+              poster: m.poster ?? null,
+              caption: m.caption,
+            })),
             steps: [],
             indexMd,
             files,

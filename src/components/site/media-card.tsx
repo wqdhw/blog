@@ -78,12 +78,10 @@ export function MediaCard({ post, priority, sizes, altTilt }: { post: PostListIt
         </div>
         <div className="px-1.5 pb-0.5 pt-2.5">
           <div className="line-clamp-2 font-serif text-base font-bold leading-snug">{post.title}</div>
-          <div className="mt-1 flex items-center justify-between gap-2 text-xs text-faint">
-            <span>{metaLine}</span>
-            {post.locationOverview && post.location && (
-              <LocationChip text={post.location} className="shrink-0 text-xs text-faint" />
-            )}
-          </div>
+          <div className="mt-1 text-xs text-faint">{metaLine}</div>
+          {post.locationOverview && post.location && (
+            <LocationChip text={post.location} className="mt-0.5 text-xs text-faint" />
+          )}
         </div>
       </Link>
     </>

@@ -50,6 +50,7 @@ type Payload = {
   verify?: unknown;
   delete?: unknown;
   list?: unknown;
+  rebuild?: unknown;
   slug?: unknown;
 };
 
@@ -111,6 +112,53 @@ export async function POST(req: Request) {
       const message = err instanceof Error ? err.message : String(err);
       return json({ error: `读取文章列表失败：${message.slice(0, 160)}` }, 500);
     }
+  }
+
+  // ---- 修复模式：按文件扩展名重新推导媒体类型（修复旧版本把视频当图片发布的文章） ----
+  if (body.rebuild === true) {
+    const slug = asString(body.slug);
+    if (!slug || slug.includes("/") || slug.includes("..")) return json({ error: "slug 不对" }, 400);
+    try {
+      const found = await list({ prefix: `posts/${slug}.json`, limit: 1, token: blobToken() });
+      if (found.blobs.length === 0) return json({ error: "没有找到这篇文章" }, 404);
+      const res = await fetch(found.blobs[0].url, { cache: "no-store" });
+      const post = (await res.json().catch(() => null)) as { media?: Record<string, unknown>[] } | null;
+      if (!post || !Array.isArray(post.media)) return json({ error: "文章数据不对" }, 400);
+      let changed = 0;
+      post.media = post.media.map((entry) => {
+        const url = [entry.src, entry.original, entry.videoSrc].find((v) => typeof v === "string" && v) as string | undefined;
+        let file = "";
+        if (url) {
+          try {
+            file = decodeURIComponent(new URL(url).pathname.split("/").pop() ?? "");
+          } catch {
+            file = "";
+          }
+        }
+        const isVideo = /\.(mp4|mov|webm|m4v)$/i.test(file);
+        if (!isVideo || entry.kind === "video") return entry;
+        changed++;
+        return {
+          kind: "video",
+          caption: entry.caption ?? null,
+          src: null,
+          videoSrc: entry.original ?? entry.src ?? entry.videoSrc ?? null,
+          thumb: null,
+          small: null,
+          blur: null,
+          width: null,
+          height: null,
+        };
+      });
+      if (changed === 0) return json({ rebuilt: slug, changed: 0 }, 200);
+      await put(`posts/${slug}.json`, JSON.stringify({ ...post, slug }), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "application/json" });
+      await put("posts/version", String(Date.now()), { access: "public", token: blobToken(), addRandomSuffix: false, allowOverwrite: true, contentType: "text/plain" });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      return json({ error: `修复失败：${message.slice(0, 160)}` }, 500);
+    }
+    revalidatePath("/", "layout");
+    return json({ rebuilt: slug, changed: 1 }, 200);
   }
 
   // ---- 删除模式：按 slug 删掉对象存储里的文章 JSON 和全部媒体，再刷新页面 ----
@@ -220,7 +268,8 @@ export async function POST(req: Request) {
   // ---- 3) 组装文章 JSON ----
   const mediaJson = incomingMedia.map((m) => {
     const file = asString(m.file);
-    const kind = m.kind === "video" ? "video" : "image";
+    // 扩展名兜底：即使客户端漏标类型，也不会把视频文件当成图片
+    const kind = m.kind === "video" || (file && /\.(mp4|mov|webm|m4v)$/i.test(file)) ? "video" : "image";
     const caption = asString(m.caption);
     if (kind === "video") {
       const poster = file ? asString(m.poster) : null;
