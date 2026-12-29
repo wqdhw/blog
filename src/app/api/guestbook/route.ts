@@ -14,11 +14,13 @@
  *   - 限速用两层：浏览器 Cookie（同浏览器 60 秒一条）+ 访客 IP 哈希（防直连脚本）
  *   - 最多保留 300 条，超出丢最旧的
  */
-import { get, put } from "@vercel/blob";
+import { del, list, put } from "@vercel/blob";
 
 export const runtime = "edge";
 
-const FILE = "guestbook/messages.json";
+// 留言文件每次都写到全新路径：对象存储的 CDN 会缓存公开地址（连查询参数都当同一个键），
+// 覆盖同一个文件会读到旧内容；新路径从未被缓存过，读取必然是最新的
+const PREFIX = "guestbook/messages-";
 const MAX_KEEP = 300;
 const INTERVAL_MS = 60_000;
 
@@ -38,43 +40,36 @@ const json = (data: Record<string, unknown>, status = 200, headers?: HeadersInit
 
 const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
 
-async function streamToText(stream: ReadableStream<Uint8Array>): Promise<string> {
-  const parts: Uint8Array[] = [];
-  let total = 0;
-  const reader = stream.getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      parts.push(value);
-      total += value.length;
+/** 读最新一份留言（按上传时间取新路径的文件；URL 从未被缓存过，读到的一定是最新的）。 */
+async function readMessages(): Promise<{ messages: Message[]; pathname: string }> {
+  const { blobs } = await list({ prefix: PREFIX, limit: 5, token: blobToken() });
+  const sorted = blobs.sort((a, b) => b.uploadedAt.getTime() - a.uploadedAt.getTime());
+  for (const b of sorted.slice(0, 2)) {
+    try {
+      const res = await fetch(b.url, { cache: "no-store" });
+      if (!res.ok) continue;
+      const data = JSON.parse(await res.text()) as Message[];
+      if (Array.isArray(data)) return { messages: data, pathname: b.pathname };
+    } catch {
+      // 这个文件读不出来就试下一个
     }
   }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const part of parts) {
-    bytes.set(part, offset);
-    offset += part.length;
-  }
-  return new TextDecoder().decode(bytes);
+  return { messages: [], pathname: "" };
 }
 
-async function readMessages(): Promise<Message[]> {
-  // useCache: false 直连源存储取最新内容（绕开对象存储 CDN 的旧缓存）
-  const result = await get(FILE, { access: "public", useCache: false, token: blobToken() });
-  if (!result || result.statusCode !== 200) return [];
-  const data = JSON.parse(await streamToText(result.stream)) as Message[];
-  return Array.isArray(data) ? data : [];
-}
-
+/** 写一份新留言文件，并清掉之前的版本。 */
 async function writeMessages(messages: Message[]): Promise<void> {
-  await put(FILE, JSON.stringify(messages), {
+  const pathname = `${PREFIX}${Date.now()}.json`;
+  await put(pathname, JSON.stringify(messages), {
     access: "public",
     token: blobToken(),
     addRandomSuffix: false,
     allowOverwrite: true,
     contentType: "application/json",
   });
+  const { blobs } = await list({ prefix: "guestbook/messages", limit: 10, token: blobToken() });
+  const old = blobs.filter((b) => b.pathname !== pathname);
+  if (old.length > 0) await del(old.map((b) => b.pathname), { token: blobToken() }).catch(() => undefined);
 }
 
 async function ipHashOf(request: Request): Promise<string> {
@@ -92,7 +87,7 @@ function publicOf(m: Message) {
 
 export async function GET() {
   try {
-    const messages = await readMessages();
+    const { messages } = await readMessages();
     return json({ messages: messages.slice().reverse().map(publicOf) });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -126,7 +121,7 @@ export async function POST(request: Request) {
   }
 
   try {
-    const messages = await readMessages();
+    const { messages } = await readMessages();
     const ipHash = await ipHashOf(request);
     // 限速第二层：同 IP 哈希 60 秒一条
     const mine = messages.filter((m) => m.ipHash === ipHash);
@@ -169,7 +164,7 @@ export async function DELETE(request: Request) {
   const id = typeof body.id === "string" ? body.id : "";
   if (!id) return json({ error: "缺少留言 id" }, 400);
   try {
-    const messages = await readMessages();
+    const { messages } = await readMessages();
     const next = messages.filter((m) => m.id !== id);
     if (next.length === messages.length) return json({ error: "没有找到这条留言" }, 404);
     await writeMessages(next);
