@@ -44,8 +44,10 @@ function s3Config(): S3Config | null {
     process.env.S3_ACCESS_KEY_ID &&
     process.env.S3_SECRET_ACCESS_KEY
   ) {
+    // 阿里云 OSS 要求虚拟主机风格：桶名放在域名里（bucket.oss-cn-hangzhou.aliyuncs.com）
+    const endpointHost = new URL(process.env.S3_ENDPOINT).host;
     return {
-      base: `${process.env.S3_ENDPOINT.replace(/\/+$/, "")}/${process.env.S3_BUCKET}`,
+      base: `https://${process.env.S3_BUCKET}.${endpointHost}`,
       client: new AwsClient({
         accessKeyId: process.env.S3_ACCESS_KEY_ID,
         secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
