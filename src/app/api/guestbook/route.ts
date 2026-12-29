@@ -169,7 +169,7 @@ export async function POST(request: Request) {
     const replyText = typeof body.reply === "string" ? body.reply.trim() : "";
     if (!replyText || replyText.length > 500) return json({ error: "回复要 1～500 个字" }, 400);
     try {
-      const { messages, pathname } = await readMessages();
+      const { messages } = await readMessages();
       const target = messages.find((m) => m.id === replyTo);
       if (!target) return json({ error: "没有找到这条留言" }, 404);
       target.reply = { text: replyText, time: new Date().toISOString() };
