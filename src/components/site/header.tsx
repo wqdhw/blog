@@ -8,11 +8,11 @@ import { cn } from "@/lib/cn";
 
 const NAV = [
   { href: "/", label: "首页" },
-  { href: "/posts", label: "文章" },
   { href: "/photos", label: "照片与视频" },
+  { href: "/footprints", label: "足迹" },
   { href: "/canteen", label: "五星食堂" },
   { href: "/world", label: "反信息茧房" },
-  { href: "/footprints", label: "足迹" },
+  { href: "/posts", label: "文章" },
   { href: "/tags", label: "标签" },
   { href: "/guestbook", label: "留言" },
   { href: "/about", label: "关于" },
