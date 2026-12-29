@@ -1,5 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
+  "crons": [{ "path": "/api/world-fun", "schedule": "0 1 * * *" }],
   "buildCommand": "npm run build"
 }

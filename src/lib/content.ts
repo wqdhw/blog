@@ -543,6 +543,8 @@ type RemotePostJson = {
   tags?: string[];
   summary?: string | null;
   kind?: string;
+  /** 文章正文（markdown；世界趣味专栏用，图集/食谱不用） */
+  body?: unknown;
   location?: { text?: string; scope?: string; province?: string; city?: string; country?: string; specific?: string; detail?: boolean; overview?: boolean } | null;
   media?: RemoteMediaJson[];
   steps?: { text?: string; photo?: { src?: string; thumb?: string; small?: string; blur?: string | null; width?: number | null; height?: number | null } | null }[];
@@ -693,8 +695,8 @@ function remotePostFromJson(json: RemotePostJson): Post | null {
     slug,
     title,
     summary: typeof json.summary === "string" ? json.summary : null,
-    body: "",
-    kind: json.kind === "recipe" ? "recipe" : "album",
+    body: typeof json.body === "string" ? json.body : "",
+    kind: json.kind === "recipe" ? "recipe" : json.kind === "article" ? "article" : "album",
     publishedAt,
     tags,
     featured: false,
