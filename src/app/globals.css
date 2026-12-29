@@ -73,21 +73,6 @@ body {
 .rise {
   animation: rise 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
 }
-
-/* 「在一起第 N 天」的心跳 */
-@keyframes heartbeat {
-  0%, 100% { transform: scale(1); }
-  14% { transform: scale(1.22); }
-  28% { transform: scale(1); }
-  42% { transform: scale(1.18); }
-  70% { transform: scale(1); }
-}
-.animate-heartbeat {
-  animation: heartbeat 1.6s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .animate-heartbeat { animation: none; }
-}
 .rise-2 {
   animation-delay: 0.08s;
 }
