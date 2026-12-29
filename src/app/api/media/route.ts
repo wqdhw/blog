@@ -8,7 +8,7 @@
  *   - 不带 Range 的完整请求：交给 Vercel CDN 长期缓存（s-maxage），
  *     同一区域的后续访问直接命中边缘缓存，不再回源
  */
-import { s3ForTarget, s3Host } from "@/lib/storage";
+import { s3ForTarget } from "@/lib/storage";
 
 export const runtime = "edge";
 
