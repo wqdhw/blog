@@ -102,7 +102,7 @@ export function ArticleRow({ post, priority }: { post: PostListItem; priority?: 
 
 export function ArticleList({ posts, priorityCount = 0 }: { posts: PostListItem[]; priorityCount?: number }) {
   return (
-    <div className="divide-y divide-border border-t border-border">
+    <div className="article-list divide-y divide-border border-t border-border">
       {posts.map((post, i) => (
         <ArticleRow key={post.slug} post={post} priority={i < priorityCount} />
       ))}

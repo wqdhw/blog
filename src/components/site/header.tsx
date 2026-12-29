@@ -23,6 +23,8 @@ const NAV = [
 export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  // 手账风的首页开场是白纸，页头不能再用白字（杂志风压在深色封面上才用）
+  const [zine, setZine] = useState(false);
   const pathname = usePathname();
   // 换页面时收起菜单（浏览器的前进/后退也会触发）
   const [seenPath, setSeenPath] = useState(pathname);
@@ -35,7 +37,18 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
     const onScroll = () => setScrolled(window.scrollY > 24);
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const updateStyle = () => setZine(document.documentElement.dataset.theme === "zine");
+    updateStyle();
+    window.addEventListener("blog-style-change", updateStyle);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === "blog-style") updateStyle();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("blog-style-change", updateStyle);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   // 菜单打开时禁止背景滚动
@@ -46,7 +59,7 @@ export function SiteHeader({ overlay = false }: { overlay?: boolean }) {
     };
   }, [open]);
 
-  const light = overlay && !scrolled && !open;
+  const light = overlay && !scrolled && !open && !zine;
 
   // 菜单层放在 header 外面：header 带毛玻璃效果时，里面的 fixed 元素会被限制在 header 的范围内
   return (

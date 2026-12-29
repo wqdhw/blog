@@ -10,7 +10,7 @@ export function SectionHeading({
   script?: string;
 }) {
   return (
-    <div className="mb-8 text-center sm:mb-10">
+    <div className="section-heading mb-8 text-center sm:mb-10">
       {script && <div className="font-script text-2xl text-accent">{script}</div>}
       <h2 className="font-serif text-3xl font-bold tracking-tight sm:text-4xl">{title}</h2>
       {subtitle && <p className="mt-3 text-sm text-muted sm:text-base">{subtitle}</p>}

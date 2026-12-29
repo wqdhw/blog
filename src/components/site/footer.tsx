@@ -26,7 +26,7 @@ export async function SiteFooter() {
     [stats.videos, "段视频"],
   ];
   return (
-    <footer className="mt-20 bg-ink text-white sm:mt-28">
+    <footer className="site-footer mt-20 bg-ink text-white sm:mt-28">
       <div className="mx-auto w-full max-w-6xl px-5 py-14 sm:px-8 sm:py-20">
         <div className="grid gap-12 md:grid-cols-2 md:gap-16">
           <div>

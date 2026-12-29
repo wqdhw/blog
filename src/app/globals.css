@@ -295,26 +295,35 @@ body {
 }
 
 /* ---------- 「灵感手账」风格的专属细节 ---------- */
-/* 拍立得照片卡：轻微倾斜 + 白边投影，网格里隔张反向倾斜 */
+/* 两套格局：同一内容渲染两份 DOM，按风格显隐（内联脚本在绘制前设置，无闪烁） */
+html:not([data-theme="zine"]) .zine-only {
+  display: none !important;
+}
+html[data-theme="zine"] .magazine-only {
+  display: none !important;
+}
+
+/* 拍立得照片卡：白边厚底 + 投影 + 轻微倾斜（tilt-alt 反向） */
 [data-theme="zine"] .photo-frame {
   border-radius: 16px;
   box-shadow:
     0 1px 2px rgba(28, 25, 23, 0.07),
     0 14px 30px rgba(28, 25, 23, 0.13);
-  transform: rotate(-0.6deg);
-  transition: transform 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
+  rotate: -0.6deg;
+  transition: rotate 0.35s cubic-bezier(0.2, 0.7, 0.2, 1), scale 0.35s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
-[data-theme="zine"] .photo-frame:nth-child(even) {
-  transform: rotate(0.6deg);
+[data-theme="zine"] .photo-frame.tilt-alt {
+  rotate: 0.6deg;
 }
 [data-theme="zine"] .photo-frame:hover {
-  transform: rotate(0deg) scale(1.01);
+  rotate: 0deg;
+  scale: 1.01;
 }
 
-/* 宝丽来厚白边：纯照片元素（画廊大格、正文配图） */
-[data-theme="zine"] .photo-pad {
+/* 宝丽来厚白边：照片在白纸面上留一圈边，底边更厚，像贴在手账里 */
+[data-theme="zine"] .polaroid {
   background: #fff;
-  padding: 5px 5px 16px;
+  padding: 8px 8px 14px;
   border-radius: 6px;
   outline: 1px solid var(--border);
   outline-offset: -1px;
@@ -322,7 +331,7 @@ body {
     0 1px 3px rgba(28, 25, 23, 0.1),
     0 10px 24px rgba(28, 25, 23, 0.12);
 }
-[data-theme="zine"] .photo-pad img {
+[data-theme="zine"] .polaroid img {
   border-radius: 2px;
 }
 [data-theme="zine"] .prose-blog img {
@@ -345,7 +354,102 @@ body {
   text-underline-offset: 8px;
 }
 
-/* 正文链接换成手账里常见的「下划线 + 墨绿笔迹」感 */
+/* —— 手账风的整体格局（参考喜茶官网版式） —— */
+/* 区块标题：更大的手写字、更宽的字距和留白 */
+[data-theme="zine"] .section-heading {
+  margin-bottom: 3.5rem;
+}
+[data-theme="zine"] .section-heading h2 {
+  font-size: 2.1rem;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+}
+[data-theme="zine"] .section-heading p {
+  margin-top: 1rem;
+}
+
+/* 「查看全部」从胶囊按钮变成手写的「↘ 探索更多」式链接 */
+[data-theme="zine"] .more-link {
+  height: auto;
+  padding: 0 0.2rem;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 1.05rem;
+  letter-spacing: 0.05em;
+  text-decoration: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 8px;
+  transition: opacity 0.2s;
+}
+[data-theme="zine"] .more-link:hover {
+  border: 0;
+  color: var(--accent);
+  opacity: 0.7;
+}
+[data-theme="zine"] .more-link > span[aria-hidden="true"] {
+  display: none;
+}
+[data-theme="zine"] .more-link::after {
+  content: "↘";
+  margin-left: 0.35rem;
+}
+
+/* 文章列表：分隔线从实线变成虚线，像目录页 */
+[data-theme="zine"] .article-list {
+  border-top: 0;
+}
+[data-theme="zine"] .article-list > * {
+  border-top: 0;
+  border-bottom: 1px dashed var(--border);
+}
+[data-theme="zine"] .article-list > *:last-child {
+  border-bottom: 0;
+}
+/* 行内的标签小胶囊换成虚线边 */
+[data-theme="zine"] .article-list ul {
+  border: 0;
+}
+[data-theme="zine"] .article-list ul li {
+  border-style: dashed;
+}
+
+/* 灰色衬底区块换成米色调 */
+[data-theme="zine"] .band-alt {
+  background: #f3f1ea;
+}
+
+/* 页脚翻成纸面：黑底白字全部换成纸面墨字 */
+[data-theme="zine"] .site-footer {
+  background: #f4f2ec;
+  color: var(--foreground);
+  border-top: 1px solid var(--border);
+}
+[data-theme="zine"] .site-footer [class*="text-white"] {
+  color: var(--muted);
+}
+[data-theme="zine"] .site-footer .font-serif,
+[data-theme="zine"] .site-footer dd {
+  color: var(--foreground);
+}
+[data-theme="zine"] .site-footer .font-script {
+  color: var(--accent);
+}
+[data-theme="zine"] .site-footer [class*="border-white"] {
+  border-color: var(--border);
+}
+[data-theme="zine"] .site-footer .style-toggle {
+  border-color: var(--border);
+  color: var(--muted);
+}
+[data-theme="zine"] .site-footer .style-toggle:hover {
+  border-color: var(--foreground);
+  color: var(--foreground);
+}
+
+/* 正文链接笔迹更粗一点，像钢笔写的 */
 [data-theme="zine"] .prose-blog a {
   text-decoration-thickness: 1.5px;
 }

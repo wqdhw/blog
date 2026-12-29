@@ -61,7 +61,7 @@ export function StyleToggle({ className }: { className?: string }) {
       aria-label={`切换到${zine ? "杂志" : "手账"}风格`}
       title="切换页面风格"
       className={cn(
-        "inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-sm text-muted transition hover:border-foreground hover:text-foreground",
+        "style-toggle inline-flex h-9 items-center gap-1.5 rounded-full border border-border px-3 text-sm text-muted transition hover:border-foreground hover:text-foreground",
         className,
       )}
     >
