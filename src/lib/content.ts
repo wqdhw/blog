@@ -47,7 +47,7 @@ const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 // 构建缓存挂在 globalThis 上（只能用 var），不同页面的模块实例共用同一份内容。
 // 线上运行时内容按「版本号」缓存：发布接口每写一次内容就更新版本戳，版本变了才重新加载。
 declare global {
-  var __blogContent: { version: string; data: Promise<BlogContent> } | undefined;
+  var __blogContent: { version: string; data: Promise<BlogContent>; at: number } | undefined;
 }
 
 /** 内容有错：把所有问题一次列出来，方便一次改完。 */
@@ -756,9 +756,10 @@ async function loadContent(): Promise<BlogContent> {
 export const getContent = cache(async (): Promise<BlogContent> => {
   if (process.env.NODE_ENV === "production") {
     const version = (await getRemoteContentVersion()) ?? "local";
-    globalThis.__blogContent ??= { version, data: loadContent() };
-    if (globalThis.__blogContent.version !== version) {
-      globalThis.__blogContent = { version, data: loadContent() };
+    const cached = globalThis.__blogContent;
+    // 缓存 10 秒过期：即使某次加载失败把空内容钉在缓存里，10 秒后也会自愈
+    if (!cached || cached.version !== version || Date.now() - cached.at > 10_000) {
+      globalThis.__blogContent = { version, data: loadContent(), at: Date.now() };
     }
     return globalThis.__blogContent.data;
   }
