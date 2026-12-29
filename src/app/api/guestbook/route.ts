@@ -1,17 +1,21 @@
 /**
  * 留言板接口（边缘运行时）。
  *
- * 留言存放在对象存储的 guestbook/messages.json 里：
+ * 留言存放在对象存储的 guestbook/messages.json 里，用私有访问：
+ *   - 只有服务端带令牌能读，访客永远通过本接口拿数据
+ *   - 读取直连源存储（useCache: false），刚写完就能读到，不被 CDN 旧缓存坑
+ *
  *   GET     返回全部留言（新的在前），访客读取，无需任何凭据
- *   POST    提交一条留言（昵称 + 内容；蜜罐字段防机器人；同一 IP 60 秒内只能发一条）
+ *   POST    提交一条留言（昵称 + 内容；蜜罐字段防机器人；同浏览器/IP 60 秒限一条）
  *   DELETE  站长凭发布密码删掉一条留言（body: { password, id }）
  *
  * 防滥用设计：
  *   - 昵称 ≤ 20 字、留言 ≤ 500 字，内容纯文本展示（React 转义，无注入风险）
  *   - 蜜罐字段 website 必须为空（机器人会填）
- *   - 记录访问者 IP 的哈希（不存明文），同一哈希 60 秒内限一条，最多保留 300 条
+ *   - 限速用两层：浏览器 Cookie（同浏览器 60 秒一条）+ 访客 IP 哈希（防直连脚本）
+ *   - 最多保留 300 条，超出丢最旧的
  */
-import { list, put } from "@vercel/blob";
+import { get, put } from "@vercel/blob";
 
 export const runtime = "edge";
 
@@ -27,27 +31,45 @@ type Message = {
   ipHash: string;
 };
 
-const json = (data: Record<string, unknown>, status = 200) =>
+const json = (data: Record<string, unknown>, status = 200, headers?: HeadersInit) =>
   new Response(JSON.stringify(data), {
     status,
-    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...(headers ?? {}) },
   });
 
 const blobToken = () => process.env.BLOB_READ_WRITE_TOKEN || undefined;
 
+async function streamToText(stream: ReadableStream<Uint8Array>): Promise<string> {
+  const parts: Uint8Array[] = [];
+  let total = 0;
+  const reader = stream.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      parts.push(value);
+      total += value.length;
+    }
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    bytes.set(part, offset);
+    offset += part.length;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
 async function readMessages(): Promise<Message[]> {
-  const { blobs } = await list({ prefix: FILE, limit: 1, token: blobToken() });
-  if (blobs.length === 0) return [];
-  // 加时间戳穿透对象存储 CDN 的缓存：留言是互动数据，宁可每次回源也要读到最新
-  const bust = blobs[0].url.includes("?") ? "&" : "?";
-  const res = await fetch(`${blobs[0].url}${bust}t=${Date.now()}`, { cache: "no-store" });
-  const data = (await res.json().catch(() => null)) as Message[] | null;
+  const result = await get(FILE, { access: "private", useCache: false, token: blobToken() });
+  if (!result || result.statusCode !== 200) return [];
+  const data = JSON.parse(await streamToText(result.stream)) as Message[];
   return Array.isArray(data) ? data : [];
 }
 
 async function writeMessages(messages: Message[]): Promise<void> {
   await put(FILE, JSON.stringify(messages), {
-    access: "public",
+    access: "private",
     token: blobToken(),
     addRandomSuffix: false,
     allowOverwrite: true,
@@ -97,9 +119,16 @@ export async function POST(request: Request) {
     return json({ error: "服务器还没配置对象存储" }, 500);
   }
 
+  // 限速第一层：同浏览器 Cookie（IP 会轮换的网络里也能拦住连续点击）
+  const cookieLast = /(?:^|;\s*)gb_last=(\d+)/.exec(request.headers.get("Cookie") ?? "")?.[1];
+  if (cookieLast && Date.now() - Number(cookieLast) < INTERVAL_MS) {
+    return json({ error: "发得太快啦，歇一分钟再发" }, 429);
+  }
+
   try {
     const messages = await readMessages();
     const ipHash = await ipHashOf(request);
+    // 限速第二层：同 IP 哈希 60 秒一条
     const mine = messages.filter((m) => m.ipHash === ipHash);
     const latest = mine[mine.length - 1];
     if (latest && Date.now() - new Date(latest.time).getTime() < INTERVAL_MS) {
@@ -114,8 +143,11 @@ export async function POST(request: Request) {
     };
     const updated = [...messages, next].slice(-MAX_KEEP);
     await writeMessages(updated);
-    // 直接返回计算结果：刚写完就重读会撞上对象存储 CDN 的短暂旧缓存
-    return json({ messages: updated.slice().reverse().map(publicOf) });
+    return json(
+      { messages: updated.slice().reverse().map(publicOf) },
+      200,
+      { "Set-Cookie": `gb_last=${Date.now()}; Max-Age=300; Path=/api/guestbook; HttpOnly; SameSite=Lax` },
+    );
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     return json({ error: `留言写入失败：${message.slice(0, 160)}` }, 500);
