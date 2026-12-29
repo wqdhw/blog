@@ -759,9 +759,11 @@ export const getContent = cache(async (): Promise<BlogContent> => {
     const cached = globalThis.__blogContent;
     // 缓存 10 秒过期：即使某次加载失败把空内容钉在缓存里，10 秒后也会自愈
     if (!cached || cached.version !== version || Date.now() - cached.at > 10_000) {
-      globalThis.__blogContent = { version, data: loadContent(), at: Date.now() };
+      const box: { version: string; data: Promise<BlogContent>; at: number } = { version, data: loadContent(), at: Date.now() };
+      globalThis.__blogContent = box;
+      return box.data;
     }
-    return globalThis.__blogContent.data;
+    return cached.data;
   }
   return loadContent();
 });
