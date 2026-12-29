@@ -295,8 +295,9 @@ export async function POST(req: Request) {
   if (body.get === true) {
     if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const post = await storageGetJson(`posts/${slugFromBody}.json`);
-      if (!post) return json({ error: "没有找到这篇文章" }, 404);
+      const entries = await storageList(`posts/${slugFromBody}.json`, 1);
+      if (entries.length === 0) return json({ error: "没有找到这篇文章" }, 404);
+      const post = await storageGetJson(entries[0].pathname);
       return json({ post }, 200);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -335,10 +336,11 @@ export async function POST(req: Request) {
   if (body.delete === true) {
     if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const postEntry = await storageGetJson(`posts/${slugFromBody}.json`);
-      if (!postEntry) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      // 用列表定位实际存储路径（不同后端对非 ASCII 路径的编码处理不一致）
+      const postEntries = await storageList(`posts/${slugFromBody}.json`, 1);
+      if (postEntries.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
       const media = await storageList(`media/${slugFromBody}/`, 1000);
-      await storageDel([`posts/${slugFromBody}.json`, ...media.map((b) => b.pathname)]);
+      await storageDel([postEntries[0].pathname, ...media.map((b) => b.pathname)]);
       await bumpVersion();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -352,8 +354,10 @@ export async function POST(req: Request) {
   if (body.rebuild === true) {
     if (!slugFromBody || slugFromBody.includes("/") || slugFromBody.includes("..")) return json({ error: "slug 不对" }, 400);
     try {
-      const post = await storageGetJson<{ media?: Record<string, unknown>[] } & Record<string, unknown>>(`posts/${slugFromBody}.json`);
-      if (!post || !Array.isArray(post.media)) return json({ error: "没有找到这篇文章" }, 404);
+      const rebuildEntries = await storageList(`posts/${slugFromBody}.json`, 1);
+      if (rebuildEntries.length === 0) return json({ error: "没有找到这篇文章" }, 404);
+      const post = await storageGetJson<{ media?: Record<string, unknown>[] } & Record<string, unknown>>(rebuildEntries[0].pathname);
+      if (!post || !Array.isArray(post.media)) return json({ error: "文章数据不对" }, 400);
       let changed = 0;
       post.media = post.media.map((entry) => {
         const url = [entry.src, entry.original, entry.videoSrc].find((v) => typeof v === "string" && v) as string | undefined;
@@ -401,8 +405,8 @@ export async function POST(req: Request) {
       return json({ error: "uploadId 不对" }, 400);
     }
     try {
-      const existing = await storageGetJson(`posts/${slugFromBody}.json`);
-      if (!existing) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
+      const existingEntries = await storageList(`posts/${slugFromBody}.json`, 1);
+      if (existingEntries.length === 0) return json({ error: "没有找到这篇文章（可能已经删除）" }, 404);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       return json({ error: `读取原文章失败：${message.slice(0, 160)}` }, 500);
