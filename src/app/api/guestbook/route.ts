@@ -5,7 +5,8 @@
  * 服务端读取用 useCache: false 直连源存储，刚写完就能读到，不被 CDN 旧缓存坑。
  *
  *   GET     返回全部留言（新的在前），访客读取，无需任何凭据
- *   POST    提交一条留言（昵称 + 内容；蜜罐字段防机器人；同浏览器/IP 60 秒限一条）
+ *   POST    提交一条留言（昵称 + 内容；可选 refSlug 挂在某篇文章下面；
+ *           蜜罐字段防机器人；同浏览器/IP 60 秒限一条）
  *   DELETE  站长凭发布密码删掉一条留言（body: { password, id }）
  *
  * 防滥用设计：
@@ -30,6 +31,8 @@ type Message = {
   message: string;
   time: string;
   ipHash: string;
+  /** 引用：这条留言挂在哪篇文章/照片/视频/菜谱下面（全局留言没有这个字段） */
+  ref?: { slug: string; title: string };
 };
 
 const json = (data: Record<string, unknown>, status = 200, headers?: HeadersInit) =>
@@ -82,7 +85,7 @@ async function ipHashOf(request: Request): Promise<string> {
 }
 
 function publicOf(m: Message) {
-  return { id: m.id, name: m.name, message: m.message, time: m.time };
+  return { id: m.id, name: m.name, message: m.message, time: m.time, ref: m.ref ?? null };
 }
 
 export async function GET() {
@@ -96,7 +99,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  let body: { name?: unknown; message?: unknown; website?: unknown };
+  let body: { name?: unknown; message?: unknown; website?: unknown; refSlug?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -112,6 +115,20 @@ export async function POST(request: Request) {
   if (!message || message.length > 500) return json({ error: "留言要 1～500 个字" }, 400);
   if (!process.env.BLOB_READ_WRITE_TOKEN && !process.env.BLOB_STORE_ID) {
     return json({ error: "服务器还没配置对象存储" }, 500);
+  }
+
+  // 引用：挂在某篇文章下面时，先确认文章真实存在，标题以服务器为准（防止伪造）
+  let ref: Message["ref"] | undefined;
+  const refSlug = typeof body.refSlug === "string" ? body.refSlug.trim() : "";
+  if (refSlug) {
+    if (refSlug.includes("/") || refSlug.includes("..") || refSlug.length > 200) {
+      return json({ error: "引用地址不对" }, 400);
+    }
+    const found = await list({ prefix: `posts/${refSlug}.json`, limit: 1, token: blobToken() });
+    if (found.blobs.length === 0) return json({ error: "引用的文章不存在" }, 400);
+    const postRes = await fetch(found.blobs[0].url, { cache: "no-store" });
+    const post = (await postRes.json().catch(() => null)) as { title?: unknown } | null;
+    ref = { slug: refSlug, title: post && typeof post.title === "string" ? post.title : refSlug };
   }
 
   // 限速第一层：同浏览器 Cookie（IP 会轮换的网络里也能拦住连续点击）
@@ -135,6 +152,7 @@ export async function POST(request: Request) {
       message,
       time: new Date().toISOString(),
       ipHash,
+      ...(ref ? { ref } : {}),
     };
     const updated = [...messages, next].slice(-MAX_KEEP);
     await writeMessages(updated);

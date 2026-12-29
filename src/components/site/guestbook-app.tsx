@@ -4,13 +4,20 @@ import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react
 import { cn } from "@/lib/cn";
 import { getServerSettings, getSettings, subscribe } from "@/lib/publish-settings";
 
-type PublicMessage = { id: string; name: string; message: string; time: string };
+export type PublicMessage = {
+  id: string;
+  name: string;
+  message: string;
+  time: string;
+  /** 引用：挂在某篇文章下的留言（留言板里显示跳转链接） */
+  ref?: { slug: string; title: string } | null;
+};
 
 const INPUT =
   "w-full rounded-xl border border-border bg-background px-4 py-3 text-base text-foreground outline-none transition placeholder:text-faint focus:border-accent";
 
 /** 时间显示：当天显示时刻，今年显示月日，更久显示完整日期。 */
-function timeLabel(iso: string): string {
+export function timeLabel(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
   const now = new Date();
@@ -166,6 +173,15 @@ export function GuestbookApp() {
                   <span className="font-serif text-base font-bold">{m.name}</span>
                   <span className="shrink-0 text-xs text-faint">{timeLabel(m.time)}</span>
                 </div>
+                {m.ref && (
+                  <a
+                    href={`/posts/${encodeURIComponent(m.ref.slug)}`}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1 text-xs text-accent transition hover:opacity-80"
+                  >
+                    <span aria-hidden="true">↳</span>
+                    关于《{m.ref.title}》
+                  </a>
+                )}
                 <p className="mt-2 whitespace-pre-wrap text-[0.9375rem] leading-relaxed text-foreground/90">{m.message}</p>
                 {admin && (
                   <button

@@ -7,6 +7,7 @@ import { MarkdownView } from "@/lib/markdown";
 import { PageShell } from "@/components/site/page-shell";
 import { Display } from "@/components/site/pic";
 import { PostMeta } from "@/components/site/article-list";
+import { PostComments } from "@/components/site/post-comments";
 import { TagPills } from "@/components/site/tag-pills";
 import { VideoPlayer } from "@/components/site/video-player";
 import { getPost, postHref, postParams } from "@/lib/content";
@@ -102,6 +103,9 @@ function AlbumPost({ post }: { post: Post }) {
             <TagPills tags={post.tags} size="md" />
           </div>
         )}
+        <div className="mx-auto mt-4 max-w-3xl">
+          <PostComments slug={post.slug} title={post.title} />
+        </div>
       </div>
     </PageShell>
   );
@@ -153,6 +157,7 @@ function RecipePost({ post }: { post: Post }) {
         <p className="mt-10 text-sm text-faint">
           发布于 <time dateTime={post.publishedAt.toISOString()}>{formatDate(post.publishedAt)}</time>
         </p>
+        <PostComments slug={post.slug} title={post.title} />
       </article>
     </PageShell>
   );
@@ -187,6 +192,7 @@ function ArticlePost({ post }: { post: Post }) {
         <p className="mt-10 text-sm text-faint">
           发布于 <time dateTime={post.publishedAt.toISOString()}>{formatDate(post.publishedAt)}</time>
         </p>
+        <PostComments slug={post.slug} title={post.title} />
       </article>
     </PageShell>
   );
