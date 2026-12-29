@@ -136,59 +136,6 @@ function mixCandidates(lists: Candidate[][], perSource: number, total: number): 
   return out;
 }
 
-/**
- * 宽容 JSON 解析。GLM 常在字符串值里写真实换行（没有转义成 
-），标准 JSON.parse 会直接拒绝；
- * 这里逐字符扫描，字符串内部的裸控制字符转义掉再解析。
- */
-function parseLooseJson(text: string): { title?: unknown; body?: unknown; summary?: unknown } | null {
-  const attempt = (input: string): unknown => {
-    try {
-      return JSON.parse(input);
-    } catch {
-      return null;
-    }
-  };
-  let parsed = attempt(text);
-  if (parsed !== null) return parsed as { title?: unknown; body?: unknown; summary?: unknown };
-  let out = "";
-  let inStr = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (inStr) {
-      if (ch === "\\") {
-        out += ch + (text[i + 1] ?? "");
-        i++;
-        continue;
-      }
-      if (ch === '"') {
-        inStr = false;
-        out += ch;
-        continue;
-      }
-      const code = ch.charCodeAt(0);
-      if (code === 10) {
-        out += "\n";
-        continue;
-      }
-      if (code === 13) {
-        out += "\r";
-        continue;
-      }
-      if (code === 9) {
-        out += "\t";
-        continue;
-      }
-      out += ch;
-    } else {
-      if (ch === '"') inStr = true;
-      out += ch;
-    }
-  }
-  parsed = attempt(out);
-  return parsed !== null ? (parsed as { title?: unknown; body?: unknown; summary?: unknown }) : null;
-}
-
 /** 调 GLM Flash 把候选写成一篇反信息茧房专栏；失败带原因回来方便排查 */
 async function writeColumn(
   candidates: Candidate[],
@@ -229,9 +176,12 @@ ${list}
 - summary 是具体的一句话，不要写成"世界角落里的趣味小事"这种概括
 - 这些空话一个都不能出现：让我们、领略、见证、彰显、赋能、不仅…更是…、引发思考（或）…的思考、独特的瞬间、新篇章、奥秘、对话（比喻意义上的）、开启、探索（比喻意义上的）
 - 不要替读者总结意义（"这意味着…""这是关于…的对话"），只讲事情本身
-- 想要的语气示例（模仿这个，不要抄内容）：
-  「想象一下那个画面：一百多人的航班，被一只猫按了暂停键。塔台、机长、乘务员，同一时间处理同一件事——一只不想待在箱子里的猫。我们很喜欢这种新闻：这个月有四个人刚从月球旁边飞回来，也有机场愿意为一只猫停十五分钟。」
-- 输出纯 JSON（不要代码块围栏）：{"title": "...", "summary": "一句话", "body": "markdown 正文，段落间空一行"}`,
+- 语气示例只学它讲话的方式；正文里的内容必须全部来自候选新闻，示例里出现的猫、航班、月球一个字都不能进正文
+- 严格按下面的纯文本格式输出（不要 JSON，不要代码块围栏）：
+【标题】一行
+【摘要】一行
+【正文】
+markdown 正文，段落间空一行`,
           },
         ],
       }),
@@ -245,21 +195,20 @@ ${list}
   }
   const data = (await res.json().catch(() => null)) as { choices?: { message?: { content?: string } }[] } | null;
   const content = data?.choices?.[0]?.message?.content ?? "";
-  const match = content.match(/\{[\s\S]*\}/);
-  if (!match) return { ok: false, detail: `响应里没有 JSON：${content.slice(0, 220)}` };
-  const parsed = parseLooseJson(match[0]);
-  if (parsed) {
-    if (typeof parsed.title !== "string" || typeof parsed.body !== "string" || !parsed.title.trim() || !parsed.body.trim()) {
-      return { ok: false, detail: `JSON 缺字段：${match[0].slice(0, 220)}` };
-    }
-    return {
-      ok: true,
-      title: parsed.title.trim().slice(0, 60),
-      body: parsed.body,
-      summary: typeof parsed.summary === "string" ? parsed.summary.trim().slice(0, 140) : "",
-    };
+  // 按纯文本标记拆（小模型写 JSON 经常坏：引号不转义、输出截断，标记格式不会坏）
+  const titleMatch = content.match(/【标题】\s*([^\n]+)/);
+  const bodyMatch = content.match(/【正文】\s*([\s\S]*)/);
+  if (!titleMatch || !bodyMatch || !bodyMatch[1].trim()) {
+    return { ok: false, detail: `响应缺标题或正文：${content.slice(0, 220)}` };
   }
-  return { ok: false, detail: `JSON 解析失败（含宽容模式）：${match[0].slice(0, 220)}` };
+  const summaryMatch = content.match(/【摘要】\s*([^\n]+)/);
+  const body = bodyMatch[1].replace(/^\s*```[a-z]*\s*$/gm, "").trim();
+  return {
+    ok: true,
+    title: titleMatch[1].trim().slice(0, 60),
+    body,
+    summary: summaryMatch ? summaryMatch[1].trim().slice(0, 140) : "",
+  };
 }
 
 /** 北京时间的日期串（一天一篇，同一天重复触发直接跳过） */
