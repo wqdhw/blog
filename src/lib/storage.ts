@@ -157,7 +157,10 @@ export async function storagePut(pathname: string, data: Blob | Uint8Array<Array
       headers: contentType ? { "Content-Type": contentType } : undefined,
       body,
     });
-    if (!res.ok) throw new Error(`存储写入失败：HTTP ${res.status}`);
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "");
+      throw new Error(`存储写入失败：HTTP ${res.status} ${detail.slice(0, 220)}`);
+    }
     return { pathname, url: `${config.base}/${pathname}`, uploadedAt: new Date() };
   }
   if (usingNas()) {
