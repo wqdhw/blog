@@ -148,7 +148,6 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
                     className={cn("transition-[fill,opacity] duration-300", lit && "cursor-pointer hover:opacity-80")}
                     onClick={lit ? () => { setCountry(zh); setCity(null); } : undefined}
                   >
-                    {lit && <title>{zh} · 点开看去过的地方</title>}
                   </path>
                 );
               })}
@@ -182,7 +181,6 @@ export function FootprintsApp({ items }: { items: PostListItem[] }) {
                     className={cn("transition-[fill,opacity] duration-300", !isSea && isLit && "cursor-pointer hover:opacity-80")}
                     onClick={!isSea && isLit ? () => { setProvince(p.name); setCity(null); setCountry(null); } : undefined}
                   >
-                    {!isSea && isLit && <title>{p.name} · 点开看去过的地方</title>}
                   </path>
                 );
               })}
