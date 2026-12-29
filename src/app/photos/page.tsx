@@ -5,7 +5,7 @@ import { listPosts } from "@/lib/content";
 import { siteConfig } from "@/site.config";
 import { MarkSeen } from "@/components/site/unseen";
 
-export const metadata: Metadata = { title: "照片与视频" };
+export const metadata: Metadata = { title: "快门手记" };
 
 export default async function PhotosPage() {
   const result = await listPosts({ kind: "album", page: 1, perPage: siteConfig.photosPerPage });
